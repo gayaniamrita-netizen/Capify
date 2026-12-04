@@ -1,0 +1,2694 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Capify — Sinhala & English Caption Generator | Desktop & Mobile</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Sinhala:wght@400;500;600;700;800&family=Noto+Serif+Sinhala:wght@500;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            limebrand: '#c8f53b',
+            bgdark: '#080808',
+            surface: '#111113',
+            surface2: '#18181b',
+          },
+          fontFamily: {
+            sans: ['Inter', 'Noto Sans Sinhala', 'system-ui', 'sans-serif'],
+            sinhala: ['Noto Sans Sinhala', 'Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    :root {
+      --lime: #c8f53b;
+      --bg: #080808;
+      --surface: rgba(18, 18, 22, 0.86);
+      --border: rgba(255, 255, 255, 0.08);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: #080808;
+      color: #ffffff;
+      font-family: 'Inter', 'Noto Sans Sinhala', system-ui, sans-serif;
+      overflow-x: hidden;
+    }
+    .grid-bg {
+      background-image:
+        linear-gradient(to right, rgba(255,255,255,0.03) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255,255,255,0.03) 1px, transparent 1px);
+      background-size: 36px 36px;
+    }
+    .glass {
+      background: rgba(18, 18, 22, 0.82);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+    }
+    .glass-light {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .lime-glow {
+      box-shadow: 0 0 28px rgba(200, 245, 59, 0.22);
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0b0b0d; }
+    ::-webkit-scrollbar-thumb { background: #27272a; border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #3f3f46; }
+
+    @keyframes marqueeScroll {
+      0% { transform: translateX(0); }
+      100% { transform: translateX(-50%); }
+    }
+    .marquee-track {
+      display: flex;
+      width: max-content;
+      animation: marqueeScroll 38s linear infinite;
+    }
+    .marquee-track:hover {
+      animation-play-state: paused;
+    }
+    @keyframes pulseBar {
+      0%, 100% { transform: scaleY(0.35); }
+      50% { transform: scaleY(1); }
+    }
+    .wave-bar {
+      animation: pulseBar 0.9s ease-in-out infinite;
+      transform-origin: bottom;
+    }
+    input[type="range"] {
+      accent-color: #c8f53b;
+    }
+    .sinhala-text {
+      font-family: 'Noto Sans Sinhala', 'Inter', sans-serif;
+    }
+  </style>
+</head>
+<body class="grid-bg min-h-screen text-white antialiased selection:bg-limebrand selection:text-black">
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="fixed bottom-20 lg:bottom-6 right-4 z-[120] flex flex-col gap-2 pointer-events-none max-w-sm"></div>
+
+  <!-- Global Modals -->
+  <div id="modal-backdrop" class="hidden fixed inset-0 z-[100] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div id="modal-content" class="glass rounded-2xl w-full max-w-xl max-h-[90vh] overflow-y-auto shadow-2xl border border-white/10 p-5 sm:p-6 relative"></div>
+  </div>
+
+  <!-- ==================== MARKETING / PORTAL SHELL ==================== -->
+  <div id="portal-shell" class="min-h-screen flex flex-col">
+    <!-- Announcement Banner -->
+    <div class="bg-[#10120b] border-b border-limebrand/20 text-xs sm:text-sm py-2 px-4 text-center text-zinc-300">
+      <span class="inline-flex items-center gap-2 flex-wrap justify-center">
+        <span class="px-2 py-0.5 rounded-full bg-limebrand/15 text-limebrand font-semibold text-[11px] uppercase tracking-wider">New</span>
+        <span>Sinhala + English mixed captions — works on <strong class="text-white">Desktop & Mobile</strong>, with Gemini or no key at all.</span>
+        <button onclick="openView('script')" class="text-limebrand underline underline-offset-2 hover:text-white transition font-medium">Try Script to Captions →</button>
+      </span>
+    </div>
+
+    <!-- Floating Pill Navbar -->
+    <header class="sticky top-3 z-50 px-3 sm:px-6 mt-3">
+      <nav class="max-w-7xl mx-auto glass rounded-full px-4 sm:px-5 py-2.5 flex items-center justify-between shadow-2xl">
+        <!-- Logo -->
+        <button onclick="openView('home')" class="flex items-center gap-2.5 group focus:outline-none">
+          <div class="w-8 h-8 rounded-xl bg-limebrand text-black flex items-center justify-center font-black shadow-md group-hover:scale-105 transition">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
+              <line x1="4" y1="7" x2="20" y2="7" />
+              <line x1="4" y1="12" x2="15" y2="12" />
+              <line x1="4" y1="17" x2="18" y2="17" />
+            </svg>
+          </div>
+          <span class="font-bold text-lg tracking-tight text-white">Capify</span>
+        </button>
+
+        <!-- Desktop Nav Links -->
+        <div class="hidden lg:flex items-center gap-1 text-sm text-zinc-300">
+          <button onclick="openView('home')" data-nav="home" class="nav-link px-3.5 py-1.5 rounded-full hover:text-white hover:bg-white/5 transition">Home</button>
+          <button onclick="openView('looks')" data-nav="looks" class="nav-link px-3.5 py-1.5 rounded-full hover:text-white hover:bg-white/5 transition">Looks</button>
+          <button onclick="scrollToHowItWorks()" class="nav-link px-3.5 py-1.5 rounded-full hover:text-white hover:bg-white/5 transition">How it works</button>
+          <button onclick="openView('projects')" data-nav="projects" class="nav-link px-3.5 py-1.5 rounded-full hover:text-white hover:bg-white/5 transition">Projects</button>
+          <button onclick="openView('leaderboard')" data-nav="leaderboard" class="nav-link px-3.5 py-1.5 rounded-full hover:text-white hover:bg-white/5 transition">Leaderboard</button>
+          <button onclick="openView('script')" data-nav="script" class="nav-link px-3.5 py-1.5 rounded-full hover:text-white hover:bg-white/5 transition flex items-center gap-1.5">
+            Script to captions
+            <span class="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-limebrand text-black">New</span>
+          </button>
+        </div>
+
+        <!-- Right Actions -->
+        <div class="flex items-center gap-2">
+          <button onclick="openAuthModal()" class="hidden sm:inline-flex px-3.5 py-1.5 rounded-full text-sm text-zinc-300 hover:text-white hover:bg-white/5 transition">Sign in</button>
+          <button onclick="openSampleInEditor()" class="px-4 py-1.5 rounded-full bg-white text-black font-semibold text-sm hover:bg-limebrand transition shadow">Open editor</button>
+          <button onclick="toggleMobileMenu()" class="lg:hidden p-2 rounded-full hover:bg-white/10 text-zinc-200" aria-label="Menu">
+            <i data-lucide="menu" class="w-5 h-5"></i>
+          </button>
+        </div>
+      </nav>
+
+      <!-- Mobile Dropdown Menu -->
+      <div id="mobile-menu" class="hidden lg:hidden max-w-7xl mx-auto mt-2 glass rounded-2xl p-3 flex flex-col gap-1 shadow-2xl">
+        <button onclick="openView('home'); toggleMobileMenu(false)" class="text-left px-4 py-2.5 rounded-xl hover:bg-white/5 text-sm font-medium">Home</button>
+        <button onclick="openView('looks'); toggleMobileMenu(false)" class="text-left px-4 py-2.5 rounded-xl hover:bg-white/5 text-sm font-medium">Looks</button>
+        <button onclick="scrollToHowItWorks(); toggleMobileMenu(false)" class="text-left px-4 py-2.5 rounded-xl hover:bg-white/5 text-sm font-medium">How it works</button>
+        <button onclick="openView('projects'); toggleMobileMenu(false)" class="text-left px-4 py-2.5 rounded-xl hover:bg-white/5 text-sm font-medium">Projects</button>
+        <button onclick="openView('leaderboard'); toggleMobileMenu(false)" class="text-left px-4 py-2.5 rounded-xl hover:bg-white/5 text-sm font-medium">Leaderboard</button>
+        <button onclick="openView('script'); toggleMobileMenu(false)" class="text-left px-4 py-2.5 rounded-xl hover:bg-white/5 text-sm font-medium flex items-center justify-between">
+          <span>Script to captions</span>
+          <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-limebrand text-black">New</span>
+        </button>
+        <div class="border-t border-white/10 my-1"></div>
+        <button onclick="openAuthModal(); toggleMobileMenu(false)" class="text-left px-4 py-2.5 rounded-xl hover:bg-white/5 text-sm text-zinc-300">Sign in / Settings</button>
+      </div>
+    </header>
+
+    <!-- ==================== VIEW: HOME ==================== -->
+    <main id="view-home" class="flex-1">
+      <!-- HERO -->
+      <section class="max-w-7xl mx-auto px-4 sm:px-6 pt-10 pb-16 lg:pt-16 lg:pb-24">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-center">
+          <!-- Left Column -->
+          <div class="lg:col-span-6 space-y-6 text-center lg:text-left">
+            <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full glass-light text-xs sm:text-sm text-zinc-300">
+              <span class="w-2 h-2 rounded-full bg-limebrand animate-pulse"></span>
+              Sinhala caption generator, every word timed
+            </div>
+
+            <h1 class="text-4xl sm:text-5xl lg:text-6xl tracking-tight leading-[1.08]">
+              <span class="block sinhala-text font-bold text-white mb-1">ඔයාගේ video එකට</span>
+              <span class="font-light text-zinc-200">perfect captions,</span>
+              <span class="font-extrabold text-limebrand block sm:inline"> on the beat</span>
+            </h1>
+
+            <p class="text-zinc-400 text-base sm:text-lg max-w-xl mx-auto lg:mx-0 leading-relaxed">
+              Drop in a video. Capify auto-generates the Sinhala and English captions, times every word to the audio, and lets you pick a look that pops. Export for TikTok, Reels, Shorts or CapCut — on desktop or mobile.
+            </p>
+
+            <div class="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3 pt-1">
+              <label class="w-full sm:w-auto cursor-pointer px-6 py-3.5 rounded-full bg-limebrand text-black font-bold text-sm sm:text-base hover:brightness-105 transition lime-glow flex items-center justify-center gap-2">
+                <i data-lucide="upload" class="w-4 h-4"></i>
+                <span>Caption a video</span>
+                <input type="file" accept="video/*,audio/*" class="hidden" onchange="handleQuickVideoUpload(event)" />
+              </label>
+              <button onclick="openSampleInEditor()" class="w-full sm:w-auto px-6 py-3.5 rounded-full glass hover:bg-white/10 text-white font-semibold text-sm sm:text-base transition flex items-center justify-center gap-2">
+                <i data-lucide="play" class="w-4 h-4 text-limebrand"></i>
+                <span>Try the sample</span>
+              </button>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-center lg:justify-start gap-x-5 gap-y-2 text-xs text-zinc-400 pt-2">
+              <span class="inline-flex items-center gap-1.5"><i data-lucide="cpu" class="w-3.5 h-3.5 text-limebrand"></i> Runs in your browser</span>
+              <span class="inline-flex items-center gap-1.5"><i data-lucide="shield-check" class="w-3.5 h-3.5 text-limebrand"></i> Video stays on your device</span>
+              <span class="inline-flex items-center gap-1.5"><i data-lucide="sparkles" class="w-3.5 h-3.5 text-limebrand"></i> Singlish done right</span>
+            </div>
+          </div>
+
+          <!-- Right Column: Interactive Phone Mockup + Floating Widgets -->
+          <div class="lg:col-span-6 relative flex flex-col items-center">
+            <div class="relative w-full max-w-[440px] flex flex-col items-center">
+              <!-- Floating Pick a look widget -->
+              <div class="w-full mb-4 lg:mb-0 lg:absolute lg:-left-24 lg:top-8 lg:w-56 z-20 glass rounded-2xl p-3 shadow-2xl">
+                <div class="flex items-center justify-between mb-2">
+                  <span class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Pick a look</span>
+                  <span class="text-[10px] text-limebrand font-mono">LIVE PREVIEW</span>
+                </div>
+                <div id="hero-look-pills" class="flex flex-wrap gap-1.5"></div>
+              </div>
+
+              <!-- 9:16 iPhone Mockup -->
+              <div class="relative w-[260px] sm:w-[285px] aspect-[9/16] rounded-[42px] border-[6px] border-zinc-800 bg-zinc-950 shadow-[0_25px_70px_rgba(0,0,0,0.9)] overflow-hidden flex flex-col justify-between">
+                <div class="absolute top-2.5 left-1/2 -translate-x-1/2 w-24 h-5 bg-black rounded-full z-20 flex items-center justify-end px-2">
+                  <div class="w-2 h-2 rounded-full bg-zinc-800"></div>
+                </div>
+                <canvas id="hero-phone-canvas" width="360" height="640" class="w-full h-full object-cover"></canvas>
+                <div class="absolute top-10 left-3 right-3 flex items-center justify-between text-[11px] text-white/90 z-10 pointer-events-none">
+                  <span class="px-2 py-0.5 rounded-full bg-black/50 backdrop-blur font-medium">@yourchannel</span>
+                  <span class="px-2 py-0.5 rounded-full bg-black/50 backdrop-blur text-zinc-300">New recipe, part 2</span>
+                </div>
+              </div>
+
+              <!-- Floating Word Timing + Waveform Card -->
+              <div class="w-full mt-4 lg:mt-0 lg:absolute lg:-right-20 lg:top-28 lg:w-56 z-20 glass rounded-2xl p-3.5 shadow-2xl">
+                <div class="flex items-center justify-between text-xs mb-1">
+                  <span id="hero-active-word" class="sinhala-text font-bold text-base text-white">එහෙනම්</span>
+                  <span id="hero-word-time" class="font-mono text-[11px] text-limebrand">0:07.06 → 0:07.58</span>
+                </div>
+                <div class="flex items-end gap-1 h-8 mt-2">
+                  <div class="wave-bar w-1.5 bg-limebrand rounded-full h-full" style="animation-delay:0.0s"></div>
+                  <div class="wave-bar w-1.5 bg-limebrand rounded-full h-4/5" style="animation-delay:0.15s"></div>
+                  <div class="wave-bar w-1.5 bg-limebrand rounded-full h-3/5" style="animation-delay:0.3s"></div>
+                  <div class="wave-bar w-1.5 bg-zinc-600 rounded-full h-2/5" style="animation-delay:0.45s"></div>
+                  <div class="wave-bar w-1.5 bg-limebrand rounded-full h-5/6" style="animation-delay:0.2s"></div>
+                  <div class="wave-bar w-1.5 bg-limebrand rounded-full h-full" style="animation-delay:0.1s"></div>
+                  <div class="wave-bar w-1.5 bg-zinc-600 rounded-full h-1/2" style="animation-delay:0.35s"></div>
+                  <div class="wave-bar w-1.5 bg-limebrand rounded-full h-4/5" style="animation-delay:0.25s"></div>
+                  <div class="wave-bar w-1.5 bg-limebrand rounded-full h-3/5" style="animation-delay:0.05s"></div>
+                  <div class="wave-bar w-1.5 bg-zinc-600 rounded-full h-2/5" style="animation-delay:0.4s"></div>
+                  <div class="wave-bar w-1.5 bg-limebrand rounded-full h-4/5" style="animation-delay:0.18s"></div>
+                  <div class="wave-bar w-1.5 bg-limebrand rounded-full h-full" style="animation-delay:0.28s"></div>
+                </div>
+              </div>
+
+              <!-- Floating Singlish Card -->
+              <div class="hidden sm:block lg:absolute lg:-left-24 lg:bottom-20 lg:w-52 z-20 glass rounded-2xl p-3 shadow-2xl mt-3 lg:mt-0 w-full">
+                <div class="text-[10px] uppercase tracking-wider text-zinc-400 mb-1">Singlish typing</div>
+                <div class="flex items-center justify-between bg-black/50 rounded-xl px-3 py-2 border border-white/10">
+                  <span class="font-mono text-xs text-zinc-300">niyamai<span class="animate-pulse text-limebrand">|</span></span>
+                  <span class="text-zinc-500 text-xs">→</span>
+                  <span class="sinhala-text text-sm font-bold text-limebrand">නියමයි</span>
+                </div>
+              </div>
+
+              <!-- Floating Words Timeline Strip -->
+              <div class="w-full mt-3 lg:mt-0 lg:absolute lg:-bottom-6 lg:left-1/2 lg:-translate-x-1/2 lg:w-[112%] z-20 glass rounded-2xl p-2.5 shadow-2xl">
+                <div class="flex items-center justify-between text-[11px] text-zinc-400 px-1 mb-1.5">
+                  <span class="font-semibold text-zinc-200">Words</span>
+                  <span id="hero-strip-time" class="font-mono text-limebrand">00:07.3</span>
+                </div>
+                <div id="hero-words-strip" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PLATFORMS & STATS -->
+      <section class="border-y border-white/10 bg-black/40 py-8">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col lg:flex-row items-center justify-between gap-6">
+          <div class="flex flex-wrap items-center justify-center gap-3 text-xs sm:text-sm text-zinc-400">
+            <span class="text-zinc-500 uppercase tracking-wider text-[11px] font-semibold mr-1">Ready for</span>
+            <span class="px-3 py-1 rounded-full glass-light text-white font-medium">TikTok</span>
+            <span class="px-3 py-1 rounded-full glass-light text-white font-medium">Reels</span>
+            <span class="px-3 py-1 rounded-full glass-light text-white font-medium">Shorts</span>
+            <span class="px-3 py-1 rounded-full glass-light text-white font-medium">Facebook</span>
+            <span class="px-3 py-1 rounded-full glass-light text-white font-medium">CapCut</span>
+          </div>
+          <div class="grid grid-cols-3 gap-6 sm:gap-10 text-center">
+            <div>
+              <div class="text-2xl sm:text-3xl font-extrabold text-white">634</div>
+              <div class="text-xs text-zinc-400">creators</div>
+            </div>
+            <div>
+              <div class="text-2xl sm:text-3xl font-extrabold text-limebrand">315</div>
+              <div class="text-xs text-zinc-400">videos exported</div>
+            </div>
+            <div>
+              <div class="text-2xl sm:text-3xl font-extrabold text-white">128</div>
+              <div class="text-xs text-zinc-400">hours spent editing</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- LOOKS MARQUEE -->
+      <section class="py-16 sm:py-24 overflow-hidden">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 mb-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div>
+            <span class="text-xs font-semibold uppercase tracking-widest text-limebrand">Looks</span>
+            <h2 class="text-3xl sm:text-4xl font-bold mt-2">Caption looks that feel alive</h2>
+            <p class="text-zinc-400 mt-2 max-w-xl text-sm sm:text-base">Every look is built for Sinhala letters first, so conjuncts and vowel signs never break. Hover to pause or tap any look to open it in the editor.</p>
+          </div>
+          <button onclick="openView('looks')" class="self-start sm:self-auto px-4 py-2 rounded-full glass hover:bg-white/10 text-sm font-medium flex items-center gap-2 transition">
+            <span>Browse all looks</span>
+            <i data-lucide="arrow-right" class="w-4 h-4 text-limebrand"></i>
+          </button>
+        </div>
+
+        <div class="relative w-full overflow-hidden">
+          <div id="home-looks-marquee" class="marquee-track gap-4 px-4"></div>
+        </div>
+      </section>
+
+      <!-- EXACT TIMING -->
+      <section class="max-w-7xl mx-auto px-4 sm:px-6 py-14">
+        <div class="glass rounded-3xl p-6 sm:p-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+          <div class="lg:col-span-6 space-y-4">
+            <span class="text-xs font-semibold uppercase tracking-widest text-limebrand">Exact timing</span>
+            <h2 class="text-3xl sm:text-4xl font-bold leading-tight">Captions that hit the beat, not just the sentence</h2>
+            <p class="text-zinc-400 text-sm sm:text-base leading-relaxed">
+              Most tools guess when a line starts. Capify measures every single word against the audio, so highlights land exactly when each word is spoken.
+            </p>
+            <ul class="space-y-2.5 text-sm text-zinc-300 pt-2">
+              <li class="flex items-center gap-2.5"><i data-lucide="check-circle-2" class="w-4 h-4 text-limebrand shrink-0"></i> Start and end time for every word</li>
+              <li class="flex items-center gap-2.5"><i data-lucide="check-circle-2" class="w-4 h-4 text-limebrand shrink-0"></i> Handles Sinhala and English mixed in one sentence</li>
+              <li class="flex items-center gap-2.5"><i data-lucide="check-circle-2" class="w-4 h-4 text-limebrand shrink-0"></i> Unsure words are flagged so you can check them fast</li>
+            </ul>
+          </div>
+          <div class="lg:col-span-6 space-y-4">
+            <div class="flex items-center gap-2 p-1 rounded-full bg-black/50 border border-white/10 w-fit">
+              <button onclick="setTimingDemo('word')" id="timing-btn-word" class="px-4 py-1.5 rounded-full text-xs font-semibold bg-limebrand text-black transition">Word timing</button>
+              <button onclick="setTimingDemo('line')" id="timing-btn-line" class="px-4 py-1.5 rounded-full text-xs font-semibold text-zinc-400 hover:text-white transition">Line timing</button>
+            </div>
+            <div class="rounded-2xl bg-black/70 border border-white/10 p-6 min-h-[160px] flex flex-col justify-center items-center text-center gap-4">
+              <div id="timing-demo-words" class="flex flex-wrap justify-center gap-2 text-xl sm:text-2xl font-bold sinhala-text"></div>
+              <p id="timing-demo-desc" class="text-xs text-zinc-400">Each word lights up the moment it's said.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TWO WAYS TO EDIT: QUICK VS STUDIO -->
+      <section class="max-w-7xl mx-auto px-4 sm:px-6 py-14">
+        <div class="text-center max-w-2xl mx-auto mb-10">
+          <span class="text-xs font-semibold uppercase tracking-widest text-limebrand">Two ways to edit</span>
+          <h2 class="text-3xl sm:text-4xl font-bold mt-2">Quick when you're in a hurry. Studio when it matters.</h2>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div class="glass rounded-3xl p-6 sm:p-8 flex flex-col justify-between hover:border-limebrand/40 transition">
+            <div>
+              <div class="flex items-center justify-between mb-4">
+                <span class="px-3 py-1 rounded-full bg-limebrand/15 text-limebrand text-xs font-bold">Quick · Most people</span>
+                <i data-lucide="zap" class="w-5 h-5 text-limebrand"></i>
+              </div>
+              <h3 class="text-xl font-bold mb-2">Done in a minute</h3>
+              <p class="text-zinc-400 text-sm leading-relaxed">Your captions on the left, your video in the middle, looks and tools on the right. Click any word to fix it, tap a look or press Surprise me, add a sound effect or some music, export.</p>
+            </div>
+            <button onclick="openSampleInEditor('quick')" class="mt-6 w-full py-3 rounded-xl bg-white/10 hover:bg-limebrand hover:text-black font-semibold text-sm transition">Open Quick Mode →</button>
+          </div>
+
+          <div class="glass rounded-3xl p-6 sm:p-8 flex flex-col justify-between hover:border-limebrand/40 transition">
+            <div>
+              <div class="flex items-center justify-between mb-4">
+                <span class="px-3 py-1 rounded-full bg-white/10 text-white text-xs font-bold">Studio · Full control</span>
+                <i data-lucide="sliders-horizontal" class="w-5 h-5 text-limebrand"></i>
+              </div>
+              <h3 class="text-xl font-bold mb-2">Multi-track timeline</h3>
+              <p class="text-zinc-400 text-sm leading-relaxed">A real timeline with a lane for every word. Drag, trim, split and merge, stack up to five caption layers (a translation too), join more clips, add your own text, put words behind you and fine-tune every detail.</p>
+            </div>
+            <button onclick="openSampleInEditor('studio')" class="mt-6 w-full py-3 rounded-xl bg-white/10 hover:bg-limebrand hover:text-black font-semibold text-sm transition">Open Studio Mode →</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- EVERYTHING ELSE BENTO -->
+      <section class="max-w-7xl mx-auto px-4 sm:px-6 py-14">
+        <div class="mb-8">
+          <span class="text-xs font-semibold uppercase tracking-widest text-limebrand">Everything else</span>
+          <h2 class="text-3xl sm:text-4xl font-bold mt-2">The small things that save you hours</h2>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div class="glass rounded-3xl p-6 space-y-3">
+            <div class="w-10 h-10 rounded-xl bg-limebrand/15 text-limebrand flex items-center justify-center"><i data-lucide="file-text" class="w-5 h-5"></i></div>
+            <h3 class="text-lg font-bold">Script to captions</h3>
+            <p class="text-sm text-zinc-400">Already wrote a script, or have an SRT, VTT or TXT file? Paste or import it and Capify times it to your video, word by word. No key needed.</p>
+            <button onclick="openView('script')" class="text-xs font-semibold text-limebrand hover:underline">Try Script to captions →</button>
+          </div>
+          <div class="glass rounded-3xl p-6 space-y-3">
+            <div class="w-10 h-10 rounded-xl bg-limebrand/15 text-limebrand flex items-center justify-center"><i data-lucide="keyboard" class="w-5 h-5"></i></div>
+            <h3 class="text-lg font-bold">Singlish typing</h3>
+            <p class="text-sm text-zinc-400">Fix a word by typing it the way you'd text it. Type <code class="text-limebrand">niyamai</code> and pick <span class="sinhala-text text-white font-semibold">නියමයි</span>.</p>
+          </div>
+          <div class="glass rounded-3xl p-6 space-y-3">
+            <div class="w-10 h-10 rounded-xl bg-limebrand/15 text-limebrand flex items-center justify-center"><i data-lucide="subtitles" class="w-5 h-5"></i></div>
+            <h3 class="text-lg font-bold">CapCut ready files</h3>
+            <p class="text-sm text-zinc-400">Export Unicode SRT, legacy FM-Abhaya SRT for older CapCut setups, VTT, or plain text with global time offset.</p>
+          </div>
+          <div class="glass rounded-3xl p-6 space-y-3">
+            <div class="w-10 h-10 rounded-xl bg-limebrand/15 text-limebrand flex items-center justify-center"><i data-lucide="film" class="w-5 h-5"></i></div>
+            <h3 class="text-lg font-bold">Export up to 4K</h3>
+            <p class="text-sm text-zinc-400">Captions burned into video at your quality, with green screen or blue screen chroma-key support, sound FX, and music.</p>
+          </div>
+          <div class="glass rounded-3xl p-6 space-y-3 md:col-span-2 lg:col-span-2">
+            <div class="w-10 h-10 rounded-xl bg-limebrand/15 text-limebrand flex items-center justify-center"><i data-lucide="lock" class="w-5 h-5"></i></div>
+            <h3 class="text-lg font-bold">Private by design — Video stays on your device</h3>
+            <p class="text-sm text-zinc-400">The free option sends nothing at all. With Gemini, only the audio goes to Google using your own key. Nothing is stored on our servers — and now works seamlessly on both Desktop and Mobile browsers.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- HOW IT WORKS -->
+      <section id="how-it-works" class="max-w-7xl mx-auto px-4 sm:px-6 py-14">
+        <div class="mb-10">
+          <span class="text-xs font-semibold uppercase tracking-widest text-limebrand">How it works</span>
+          <h2 class="text-3xl sm:text-4xl font-bold mt-2">Three steps. About a minute.</h2>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div class="glass rounded-3xl p-6 space-y-3">
+            <div class="w-9 h-9 rounded-full bg-limebrand text-black font-extrabold flex items-center justify-center">1</div>
+            <h3 class="text-lg font-bold">Choose who writes the words</h3>
+            <p class="text-sm text-zinc-400">Free on your device with no key, or Gemini with your own free key for the best accuracy on fast or noisy Sinhala talk.</p>
+          </div>
+          <div class="glass rounded-3xl p-6 space-y-3">
+            <div class="w-9 h-9 rounded-full bg-limebrand text-black font-extrabold flex items-center justify-center">2</div>
+            <h3 class="text-lg font-bold">Drop in your video</h3>
+            <p class="text-sm text-zinc-400">Capify writes every word and times it to the audio while you watch. Or paste a script, or import an SRT, VTT or TXT file.</p>
+          </div>
+          <div class="glass rounded-3xl p-6 space-y-3">
+            <div class="w-9 h-9 rounded-full bg-limebrand text-black font-extrabold flex items-center justify-center">3</div>
+            <h3 class="text-lg font-bold">Pick a look, export</h3>
+            <p class="text-sm text-zinc-400">Fix anything with Singlish typing, choose a look, add sounds, music or zooms, and download your captioned video or subtitle files.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- FAQ -->
+      <section class="max-w-4xl mx-auto px-4 sm:px-6 py-14">
+        <div class="text-center mb-10">
+          <span class="text-xs font-semibold uppercase tracking-widest text-limebrand">Questions</span>
+          <h2 class="text-3xl sm:text-4xl font-bold mt-2">Good to know</h2>
+        </div>
+        <div id="faq-list" class="space-y-3"></div>
+      </section>
+
+      <!-- FINAL CTA -->
+      <section class="max-w-5xl mx-auto px-4 sm:px-6 py-16 text-center">
+        <div class="glass rounded-3xl p-8 sm:p-14 border border-limebrand/25">
+          <h2 class="text-3xl sm:text-5xl font-extrabold tracking-tight">Your next video, <span class="text-limebrand">captioned properly</span></h2>
+          <p class="text-zinc-400 mt-4 max-w-lg mx-auto text-sm sm:text-base">Drop it in and watch the first words land in about a minute — on desktop or mobile.</p>
+          <div class="mt-8 flex flex-col sm:flex-row justify-center gap-3">
+            <label class="cursor-pointer px-7 py-3.5 rounded-full bg-limebrand text-black font-bold text-sm sm:text-base hover:brightness-105 transition lime-glow">
+              Caption a video
+              <input type="file" accept="video/*,audio/*" class="hidden" onchange="handleQuickVideoUpload(event)" />
+            </label>
+            <button onclick="openSampleInEditor()" class="px-7 py-3.5 rounded-full glass hover:bg-white/10 text-white font-semibold text-sm sm:text-base transition">Try the sample</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ==================== VIEW: LOOKS GALLERY ==================== -->
+    <main id="view-looks" class="hidden flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 py-10">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
+        <div>
+          <span class="text-xs font-semibold uppercase tracking-widest text-limebrand">Caption Looks</span>
+          <h1 class="text-3xl sm:text-4xl font-bold mt-1">All 20 Sinhala-first caption styles</h1>
+          <p class="text-zinc-400 text-sm mt-1">Tap any look to launch it directly in the editor.</p>
+        </div>
+        <div id="looks-gallery-filters" class="flex flex-wrap gap-1.5"></div>
+      </div>
+      <div id="looks-gallery-grid" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4"></div>
+    </main>
+
+    <!-- ==================== VIEW: PROJECTS ==================== -->
+    <main id="view-projects" class="hidden flex-1 max-w-6xl mx-auto w-full px-4 sm:px-6 py-10">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
+        <div>
+          <h1 class="text-3xl font-bold">Your Projects</h1>
+          <p class="text-zinc-400 text-sm mt-1">Saved locally in your browser on this device.</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button onclick="openView('script')" class="px-4 py-2 rounded-full glass hover:bg-white/10 text-sm font-medium">+ From script / SRT</button>
+          <label class="cursor-pointer px-4 py-2 rounded-full bg-limebrand text-black font-bold text-sm hover:brightness-105 transition">
+            + New video project
+            <input type="file" accept="video/*,audio/*" class="hidden" onchange="handleQuickVideoUpload(event)" />
+          </label>
+        </div>
+      </div>
+      <div id="projects-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5"></div>
+    </main>
+
+    <!-- ==================== VIEW: LEADERBOARD ==================== -->
+    <main id="view-leaderboard" class="hidden flex-1 max-w-4xl mx-auto w-full px-4 sm:px-6 py-10">
+      <div class="mb-8">
+        <span class="text-xs font-semibold uppercase tracking-widest text-limebrand">Community</span>
+        <h1 class="text-3xl font-bold mt-1">Creator Leaderboard</h1>
+        <p class="text-zinc-400 text-sm mt-1">Top Sri Lankan creators captioning Sinhala & English short-form videos.</p>
+      </div>
+      <div id="leaderboard-table" class="glass rounded-3xl overflow-hidden"></div>
+    </main>
+
+    <!-- ==================== VIEW: SCRIPT TO CAPTIONS ==================== -->
+    <main id="view-script" class="hidden flex-1 max-w-4xl mx-auto w-full px-4 sm:px-6 py-10">
+      <div class="mb-8">
+        <span class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-limebrand/15 text-limebrand text-xs font-bold mb-3">New · No API key needed</span>
+        <h1 class="text-3xl sm:text-4xl font-bold">Script to captions</h1>
+        <p class="text-zinc-400 text-sm sm:text-base mt-2">Paste your Sinhala, English, or Singlish script—or import an <code class="text-white">.srt</code>, <code class="text-white">.vtt</code>, or <code class="text-white">.txt</code> file. Capify splits and times every word automatically.</p>
+      </div>
+
+      <div class="glass rounded-3xl p-5 sm:p-8 space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <label class="text-sm font-semibold text-zinc-200">Paste script or subtitle file</label>
+          <div class="flex items-center gap-2">
+            <button onclick="fillSampleScript()" class="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-limebrand font-medium">Load sample script</button>
+            <label class="cursor-pointer px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-medium flex items-center gap-1.5">
+              <i data-lucide="file-up" class="w-3.5 h-3.5"></i> Import .SRT / .VTT / .TXT
+              <input type="file" accept=".srt,.vtt,.txt" class="hidden" onchange="handleScriptFileImport(event)" />
+            </label>
+          </div>
+        </div>
+
+        <textarea id="script-input-area" rows="8" placeholder="ආයුබෝවන් ඔයාලට! අද අපි අලුත් recipe එකක් හදමු. ගෙදර තියෙන දේවල් විතරයි..." class="w-full rounded-2xl bg-black/60 border border-white/10 p-4 text-sm sm:text-base sinhala-text text-white placeholder-zinc-500 focus:outline-none focus:border-limebrand"></textarea>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label class="block text-xs text-zinc-400 mb-1.5">Words per line</label>
+            <select id="script-words-per-line" class="w-full rounded-xl bg-black/60 border border-white/10 px-3 py-2.5 text-sm text-white">
+              <option value="3">3 words (Fast TikTok)</option>
+              <option value="4" selected>4 words (Balanced)</option>
+              <option value="6">6 words (YouTube / Reels)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs text-zinc-400 mb-1.5">Speaking pace</label>
+            <select id="script-pace" class="w-full rounded-xl bg-black/60 border border-white/10 px-3 py-2.5 text-sm text-white">
+              <option value="0.32">Fast (0.32s / word)</option>
+              <option value="0.42" selected>Natural (0.42s / word)</option>
+              <option value="0.55">Relaxed (0.55s / word)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs text-zinc-400 mb-1.5">Attach video (optional)</label>
+            <label class="cursor-pointer w-full rounded-xl bg-black/60 border border-white/10 px-3 py-2.5 text-sm text-zinc-300 hover:border-limebrand flex items-center justify-between">
+              <span id="script-video-label" class="truncate">Use sample scene</span>
+              <i data-lucide="video" class="w-4 h-4 text-limebrand shrink-0"></i>
+              <input type="file" accept="video/*" class="hidden" onchange="handleScriptVideoAttach(event)" />
+            </label>
+          </div>
+        </div>
+
+        <button onclick="generateFromScript()" class="w-full py-3.5 rounded-full bg-limebrand text-black font-bold text-sm sm:text-base hover:brightness-105 transition lime-glow">
+          Time every word & Open Editor →
+        </button>
+      </div>
+    </main>
+
+    <!-- FOOTER -->
+    <footer class="border-t border-white/10 py-10 mt-auto">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-500">
+        <div class="flex items-center gap-2">
+          <span class="font-bold text-white">Capify</span>
+          <span>·</span>
+          <span>Sinhala & English captions with every word timed. Made for Desktop & Mobile.</span>
+        </div>
+        <div class="flex items-center gap-4">
+          <button onclick="openView('looks')" class="hover:text-white transition">Looks</button>
+          <button onclick="openView('projects')" class="hover:text-white transition">Projects</button>
+          <button onclick="openView('script')" class="hover:text-white transition">Script to captions</button>
+          <span>© 2026 Capify</span>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- ==================== FULL EDITOR SHELL (DESKTOP + MOBILE) ==================== -->
+  <div id="editor-shell" class="hidden fixed inset-0 z-50 bg-[#080808] flex flex-col overflow-hidden">
+    <!-- Top Header Bar -->
+    <header class="h-14 shrink-0 border-b border-white/10 bg-[#0c0c0e] px-2.5 sm:px-4 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2 min-w-0">
+        <button onclick="exitEditor()" class="p-2 rounded-lg hover:bg-white/10 text-zinc-300 hover:text-white transition" title="Back to home">
+          <i data-lucide="arrow-left" class="w-4 h-4"></i>
+        </button>
+        <div class="hidden sm:flex w-7 h-7 rounded-lg bg-limebrand text-black items-center justify-center font-black shrink-0">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round">
+            <line x1="4" y1="7" x2="20" y2="7" />
+            <line x1="4" y1="12" x2="15" y2="12" />
+            <line x1="4" y1="17" x2="18" y2="17" />
+          </svg>
+        </div>
+        <input id="editor-project-title" type="text" value="Gameza demo" onchange="renameCurrentProject(this.value)" class="bg-transparent text-sm font-semibold text-white focus:outline-none focus:bg-white/5 px-1.5 py-1 rounded-md w-28 sm:w-40 truncate" />
+        <span id="editor-save-status" class="hidden md:inline-flex items-center gap-1 text-[11px] text-zinc-400">
+          <span class="w-1.5 h-1.5 rounded-full bg-limebrand"></span> Saved
+        </span>
+      </div>
+
+      <!-- Center: Quick | Studio Switcher -->
+      <div class="flex items-center p-1 rounded-full bg-black border border-white/10 shrink-0">
+        <button onclick="setEditorMode('quick')" id="mode-btn-quick" class="px-3 sm:px-4 py-1 rounded-full text-xs font-semibold transition">Quick</button>
+        <button onclick="setEditorMode('studio')" id="mode-btn-studio" class="px-3 sm:px-4 py-1 rounded-full text-xs font-semibold transition">Studio</button>
+      </div>
+
+      <!-- Right: Actions & Export -->
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button onclick="resetSampleProject()" class="hidden md:inline-flex px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-xs text-zinc-300 transition">Start over</button>
+        <button onclick="openHelpModal()" class="hidden sm:inline-flex p-2 rounded-lg hover:bg-white/10 text-zinc-300 transition" title="Help & Shortcuts">
+          <i data-lucide="help-circle" class="w-4 h-4"></i>
+        </button>
+        <button onclick="toggleFocusMode()" class="hidden sm:inline-flex px-2.5 py-1.5 rounded-lg hover:bg-white/10 text-xs text-zinc-200 transition">Preview</button>
+        <button onclick="openExportModal()" class="px-3.5 sm:px-4 py-1.5 rounded-full bg-limebrand text-black font-bold text-xs sm:text-sm hover:brightness-105 transition flex items-center gap-1.5">
+          <i data-lucide="download" class="w-3.5 h-3.5"></i>
+          <span>Export</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Editor Body -->
+    <div class="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden relative">
+      <aside id="desktop-tool-rail" class="hidden lg:flex flex-col items-center w-14 shrink-0 border-r border-white/10 bg-[#0b0b0d] py-2 gap-1 overflow-y-auto no-scrollbar"></aside>
+      <aside id="editor-left-panel" class="hidden lg:flex flex-col w-80 shrink-0 border-r border-white/10 bg-[#0e0e11] min-h-0 overflow-hidden"></aside>
+
+      <!-- CENTER VIDEO CANVAS + TRANSPORT -->
+      <section id="editor-center-pane" class="flex-1 flex flex-col min-w-0 min-h-0 bg-[#070708] relative">
+        <div class="flex-1 relative flex items-center justify-center p-3 sm:p-5 min-h-0 overflow-hidden">
+          <div id="canvas-stage-wrapper" class="relative flex items-center justify-center max-h-full max-w-full transition-transform duration-150" style="transform: scale(1);">
+            <canvas id="editor-canvas" width="540" height="960" class="rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.85)] border border-white/10 bg-black max-h-[40vh] lg:max-h-[calc(100vh-220px)] w-auto h-auto object-contain"></canvas>
+            <video id="source-video-el" class="hidden" playsinline muted crossorigin="anonymous"></video>
+          </div>
+
+          <div class="hidden sm:flex flex-col gap-1.5 glass rounded-2xl p-1.5 absolute right-3 top-1/2 -translate-y-1/2 z-10">
+            <button onclick="setAspectRatio('9:16')" id="ar-btn-916" class="px-2 py-1.5 rounded-xl text-[11px] font-bold transition" title="9:16 Vertical">9:16</button>
+            <button onclick="setAspectRatio('1:1')" id="ar-btn-11" class="px-2 py-1.5 rounded-xl text-[11px] font-bold transition" title="1:1 Square">1:1</button>
+            <button onclick="setAspectRatio('16:9')" id="ar-btn-169" class="px-2 py-1.5 rounded-xl text-[11px] font-bold transition" title="16:9 Landscape">16:9</button>
+            <div class="border-t border-white/10 my-0.5"></div>
+            <button onclick="adjustCanvasZoom(0.1)" class="p-1.5 rounded-xl hover:bg-white/10 text-zinc-300" title="Zoom In"><i data-lucide="zoom-in" class="w-4 h-4"></i></button>
+            <button onclick="adjustCanvasZoom(-0.1)" class="p-1.5 rounded-xl hover:bg-white/10 text-zinc-300" title="Zoom Out"><i data-lucide="zoom-out" class="w-4 h-4"></i></button>
+            <button onclick="resetCanvasZoom()" class="px-1.5 py-1 rounded-xl hover:bg-white/10 text-[10px] font-semibold text-zinc-300">Fit</button>
+          </div>
+        </div>
+
+        <!-- Transport Bar -->
+        <div class="shrink-0 border-t border-white/10 bg-[#0c0c0f] px-3 sm:px-5 py-2.5 flex flex-col gap-2">
+          <div class="flex items-center gap-3">
+            <span id="transport-current" class="font-mono text-[11px] text-limebrand w-14">00:00.0</span>
+            <input id="transport-scrubber" type="range" min="0" max="28" step="0.05" value="0" oninput="seekToTime(parseFloat(this.value))" class="flex-1 h-1.5 bg-zinc-800 rounded-lg cursor-pointer" />
+            <span id="transport-duration" class="font-mono text-[11px] text-zinc-400 w-12 text-right">00:28.0</span>
+          </div>
+
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1 sm:gap-2">
+              <button onclick="stepWord(-1)" class="p-2 rounded-lg hover:bg-white/10 text-zinc-300" title="Previous word"><i data-lucide="chevron-left" class="w-4 h-4"></i></button>
+              <button onclick="togglePlay()" id="play-toggle-btn" class="w-9 h-9 rounded-full bg-limebrand text-black flex items-center justify-center hover:brightness-105 transition shadow">
+                <i data-lucide="play" class="w-4 h-4 fill-current"></i>
+              </button>
+              <button onclick="stepWord(1)" class="p-2 rounded-lg hover:bg-white/10 text-zinc-300" title="Next word"><i data-lucide="chevron-right" class="w-4 h-4"></i></button>
+            </div>
+
+            <div class="flex sm:hidden items-center gap-1 bg-black/60 rounded-full p-0.5 border border-white/10">
+              <button onclick="setAspectRatio('9:16')" class="px-2 py-1 rounded-full text-[10px] font-bold text-zinc-300">9:16</button>
+              <button onclick="setAspectRatio('1:1')" class="px-2 py-1 rounded-full text-[10px] font-bold text-zinc-300">1:1</button>
+              <button onclick="setAspectRatio('16:9')" class="px-2 py-1 rounded-full text-[10px] font-bold text-zinc-300">16:9</button>
+            </div>
+
+            <div class="flex items-center gap-2 sm:gap-3">
+              <div class="hidden sm:flex items-center gap-1.5">
+                <button onclick="toggleMute()" id="mute-btn" class="p-1.5 rounded-lg hover:bg-white/10 text-zinc-300"><i data-lucide="volume-2" class="w-4 h-4"></i></button>
+                <input type="range" min="0" max="1" step="0.05" value="0.8" oninput="setVolume(parseFloat(this.value))" class="w-16 h-1 bg-zinc-800 rounded-lg" />
+              </div>
+              <div class="hidden sm:flex items-center p-0.5 rounded-full bg-black border border-white/10 text-[11px]">
+                <button onclick="setFocusMode(false)" id="std-btn" class="px-2.5 py-1 rounded-full bg-white/10 text-white font-medium">Standard</button>
+                <button onclick="setFocusMode(true)" id="focus-btn" class="px-2.5 py-1 rounded-full text-zinc-400 hover:text-white">Focus</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <aside id="editor-right-panel" class="hidden lg:flex flex-col w-80 xl:w-96 shrink-0 border-l border-white/10 bg-[#0e0e11] min-h-0 overflow-hidden"></aside>
+
+      <!-- MOBILE ACTIVE PANEL CONTAINER -->
+      <div id="mobile-editor-panel" class="lg:hidden flex-1 min-h-0 bg-[#0e0e11] border-t border-white/10 overflow-y-auto pb-16"></div>
+    </div>
+
+    <!-- DESKTOP STUDIO BOTTOM MULTI-TRACK TIMELINE -->
+    <div id="studio-timeline-dock" class="hidden lg:hidden h-56 shrink-0 border-t border-white/10 bg-[#0a0a0c] flex flex-col"></div>
+
+    <!-- MOBILE BOTTOM TAB BAR -->
+    <nav id="mobile-editor-nav" class="lg:hidden fixed bottom-0 left-0 right-0 h-14 bg-[#0c0c0f]/95 backdrop-blur-lg border-t border-white/10 flex items-center justify-around px-2 z-40">
+      <button onclick="setMobileEditorTab('looks')" data-mtab="looks" class="mobile-tab-btn flex flex-col items-center justify-center gap-0.5 px-3 py-1 rounded-xl text-[11px] font-medium text-limebrand">
+        <i data-lucide="wand-2" class="w-4 h-4"></i>
+        <span>Looks</span>
+      </button>
+      <button onclick="setMobileEditorTab('captions')" data-mtab="captions" class="mobile-tab-btn flex flex-col items-center justify-center gap-0.5 px-3 py-1 rounded-xl text-[11px] font-medium text-zinc-400">
+        <i data-lucide="subtitles" class="w-4 h-4"></i>
+        <span>Captions</span>
+      </button>
+      <button onclick="setMobileEditorTab('tools')" data-mtab="tools" class="mobile-tab-btn flex flex-col items-center justify-center gap-0.5 px-3 py-1 rounded-xl text-[11px] font-medium text-zinc-400">
+        <i data-lucide="sliders" class="w-4 h-4"></i>
+        <span>Tools</span>
+      </button>
+      <button onclick="setMobileEditorTab('timeline')" data-mtab="timeline" class="mobile-tab-btn flex flex-col items-center justify-center gap-0.5 px-3 py-1 rounded-xl text-[11px] font-medium text-zinc-400">
+        <i data-lucide="layers" class="w-4 h-4"></i>
+        <span>Timeline</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Inline Word Editor Popover -->
+  <div id="word-popover" class="hidden fixed z-[90] glass rounded-2xl p-3.5 w-72 shadow-2xl border border-limebrand/30">
+    <div class="flex items-center justify-between mb-2">
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-limebrand">Edit word · Singlish</span>
+      <button onclick="closeWordPopover()" class="text-zinc-400 hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
+    </div>
+    <input id="word-popover-input" type="text" oninput="onWordPopoverInput(this.value)" onkeydown="if(event.key==='Enter') applyWordPopoverFirst()" class="w-full rounded-xl bg-black/70 border border-white/15 px-3 py-2 text-sm text-white sinhala-text focus:outline-none focus:border-limebrand" placeholder="Type Singlish (e.g. niyamai)..." />
+    <div id="word-popover-candidates" class="flex flex-wrap gap-1.5 mt-2.5"></div>
+    <div class="border-t border-white/10 mt-3 pt-2.5 flex items-center justify-between">
+      <button onclick="listenWordAgain()" class="text-xs text-zinc-300 hover:text-limebrand flex items-center gap-1.5">
+        <i data-lucide="volume-2" class="w-3.5 h-3.5"></i> Listen again
+      </button>
+      <button onclick="commitWordEdit(document.getElementById('word-popover-input').value)" class="px-3 py-1 rounded-lg bg-limebrand text-black font-bold text-xs">Save</button>
+    </div>
+  </div>
+
+<script>
+const CAPTION_LOOKS = [
+  { id: 'lime-star-pop', name: 'Lime Star Pop', category: 'Trending', text: '#ffffff', active: '#c8f53b', bg: 'rgba(0,0,0,0)', pill: false, stroke: '#000000', glow: 'rgba(200,245,59,0.55)', anim: 'pop', tilt: 0 },
+  { id: 'premium-glow', name: 'Premium Glow', category: 'Glow', text: '#ffffff', active: '#ffffff', bg: 'rgba(0,0,0,0)', pill: false, stroke: '#000000', glow: 'rgba(255,255,255,0.75)', anim: 'glow', tilt: 0 },
+  { id: 'sliding-violet-box', name: 'Sliding Violet Box', category: 'Bold', text: '#ffffff', active: '#ffffff', bg: '#7c3aed', pill: true, stroke: 'none', glow: 'rgba(124,58,237,0.5)', anim: 'slide', tilt: 0 },
+  { id: 'cyan-rise', name: 'Cyan Rise', category: 'Trending', text: '#e2e8f0', active: '#22d3ee', bg: 'rgba(0,0,0,0)', pill: false, stroke: '#083344', glow: 'rgba(34,211,238,0.6)', anim: 'rise', tilt: 0 },
+  { id: 'impact-slam', name: 'Impact Slam', category: 'Bold', text: '#ffffff', active: '#facc15', bg: 'rgba(0,0,0,0)', pill: false, stroke: '#000000', glow: 'rgba(0,0,0,0.8)', anim: 'slam', tilt: -2 },
+  { id: 'ember-wipe', name: 'Ember Wipe', category: 'Trending', text: '#fde68a', active: '#f97316', bg: 'rgba(0,0,0,0)', pill: false, stroke: '#431407', glow: 'rgba(249,115,22,0.65)', anim: 'pop', tilt: 0 },
+  { id: 'tilted-sticker', name: 'Tilted Sticker', category: 'Bold', text: '#111111', active: '#111111', bg: '#c8f53b', pill: true, stroke: 'none', glow: 'rgba(0,0,0,0.4)', anim: 'pop', tilt: -4 },
+  { id: 'glow-stack', name: 'Glow Stack', category: 'Glow', text: '#d4d4d8', active: '#c8f53b', bg: 'rgba(0,0,0,0)', pill: false, stroke: '#000000', glow: 'rgba(200,245,59,0.8)', anim: 'glow', tilt: 0 },
+  { id: 'gradient-type-box', name: 'Gradient Type Box', category: 'Motion', text: '#ffffff', active: '#ffffff', bg: '#ec4899', pill: true, stroke: 'none', glow: 'rgba(236,72,153,0.5)', anim: 'slide', tilt: 0 },
+  { id: 'lime-burst', name: 'Lime Burst', category: 'Trending', text: '#ffffff', active: '#c8f53b', bg: 'rgba(0,0,0,0)', pill: false, stroke: '#000000', glow: 'rgba(200,245,59,0.7)', anim: 'slam', tilt: 0 },
+  { id: 'lime-blue-box', name: 'Lime Blue Box', category: 'Bold', text: '#ffffff', active: '#c8f53b', bg: '#2563eb', pill: true, stroke: 'none', glow: 'rgba(37,99,235,0.5)', anim: 'pop', tilt: 0 },
+  { id: 'ruby-tilt', name: 'Ruby Tilt', category: 'Bold', text: '#ffffff', active: '#fb7185', bg: 'rgba(0,0,0,0)', pill: false, stroke: '#4c0519', glow: 'rgba(244,63,94,0.6)', anim: 'pop', tilt: 3 },
+  { id: 'one-word-zoom', name: 'One Word Zoom', category: 'Motion', text: '#ffffff', active: '#c8f53b', bg: 'rgba(0,0,0,0)', pill: false, stroke: '#000000', glow: 'rgba(200,245,59,0.5)', anim: 'slam', tilt: 0 },
+  { id: 'ocean-lift', name: 'Ocean Lift', category: 'Clean', text: '#f8fafc', active: '#38bdf8', bg: 'rgba(15,23,42,0.75)', pill: true, stroke: 'none', glow: 'rgba(56,189,248,0.35)', anim: 'rise', tilt: 0 },
+  { id: 'hot-letter-type', name: 'Hot Letter Type', category: 'Motion', text: '#ffffff', active: '#ef4444', bg: 'rgba(0,0,0,0)', pill: false, stroke: '#000000', glow: 'rgba(239,68,68,0.6)', anim: 'pop', tilt: 0 },
+  { id: 'gold-glow', name: 'Gold Glow', category: 'Cinematic', text: '#fef3c7', active: '#fbbf24', bg: 'rgba(0,0,0,0)', pill: false, stroke: '#451a03', glow: 'rgba(251,191,36,0.75)', anim: 'glow', tilt: 0 },
+  { id: 'overlay-shine', name: 'Overlay Shine', category: 'Cinematic', text: '#e4e4e7', active: '#ffffff', bg: 'rgba(0,0,0,0.45)', pill: true, stroke: 'none', glow: 'rgba(255,255,255,0.4)', anim: 'rise', tilt: 0 },
+  { id: 'chrome-shine', name: 'Chrome Shine', category: 'Cinematic', text: '#cbd5e1', active: '#f8fafc', bg: 'rgba(0,0,0,0)', pill: false, stroke: '#0f172a', glow: 'rgba(255,255,255,0.7)', anim: 'glow', tilt: 0 },
+  { id: 'peach-word-pill', name: 'Peach Word Pill', category: 'Social', text: '#18181b', active: '#000000', bg: '#fdba74', pill: true, stroke: 'none', glow: 'rgba(253,186,116,0.45)', anim: 'pop', tilt: 0 },
+  { id: 'yellow-highlighter', name: 'Yellow Highlighter', category: 'Social', text: '#ffffff', active: '#000000', bg: '#fde047', pill: true, stroke: '#000000', glow: 'rgba(253,224,71,0.4)', anim: 'slide', tilt: 0 },
+];
+
+const SAMPLE_LINES = [
+  { id: 'l1', behindPerson: false, muted: false, words: [
+    { text: 'ආයුබෝවන්', start: 0.2, end: 0.9 },
+    { text: 'ඔයාලට!', start: 0.9, end: 1.6 }
+  ]},
+  { id: 'l2', behindPerson: false, muted: false, words: [
+    { text: 'අද', start: 1.8, end: 2.2 },
+    { text: 'අපි', start: 2.2, end: 2.6 },
+    { text: 'අලුත්', start: 2.6, end: 3.1 },
+    { text: 'recipe', start: 3.1, end: 3.7 },
+    { text: 'එකක්', start: 3.7, end: 4.1 },
+    { text: 'හදමු.', start: 4.1, end: 4.8 }
+  ]},
+  { id: 'l3', behindPerson: false, muted: false, words: [
+    { text: 'ගෙදර', start: 5.0, end: 5.5 },
+    { text: 'තියෙන', start: 5.5, end: 6.0 },
+    { text: 'දේවල්', start: 6.0, end: 6.5 },
+    { text: 'විතරයි.', start: 6.5, end: 7.2 }
+  ]},
+  { id: 'l4', behindPerson: true, muted: false, words: [
+    { text: 'එහෙනම්', start: 7.4, end: 8.1 },
+    { text: 'බලමු', start: 8.1, end: 8.7 },
+    { text: 'කොහොමද', start: 8.7, end: 9.4 },
+    { text: 'හදන්නේ', start: 9.4, end: 10.1 },
+    { text: 'කියලා.', start: 10.1, end: 10.8 }
+  ]},
+  { id: 'l5', behindPerson: false, muted: false, words: [
+    { text: 'මුලින්ම', start: 11.2, end: 11.9 },
+    { text: 'pan', start: 11.9, end: 12.3 },
+    { text: 'එක', start: 12.3, end: 12.7 },
+    { text: 'රත්', start: 12.7, end: 13.1 },
+    { text: 'කරගන්න.', start: 13.1, end: 13.9 }
+  ]},
+  { id: 'l6', behindPerson: false, muted: false, words: [
+    { text: 'ඊටපස්සේ', start: 14.3, end: 15.1 },
+    { text: 'coconut', start: 15.1, end: 15.7 },
+    { text: 'oil', start: 15.7, end: 16.1 },
+    { text: 'ටිකක්', start: 16.1, end: 16.6 },
+    { text: 'දාන්න.', start: 16.6, end: 17.3 }
+  ]},
+  { id: 'l7', behindPerson: false, muted: false, words: [
+    { text: 'සුවඳ', start: 17.8, end: 18.4 },
+    { text: 'එනකන්', start: 18.4, end: 19.1 },
+    { text: 'හොඳට', start: 19.1, end: 19.7 },
+    { text: 'mix', start: 19.7, end: 20.1 },
+    { text: 'කරන්න.', start: 20.1, end: 20.9 }
+  ]},
+  { id: 'l8', behindPerson: false, muted: false, words: [
+    { text: 'නියමයි!', start: 21.4, end: 22.2 },
+    { text: 'දැන්', start: 22.2, end: 22.7 },
+    { text: 'ලස්සනට', start: 22.7, end: 23.4 },
+    { text: 'serve', start: 23.4, end: 23.9 },
+    { text: 'කරමු.', start: 23.9, end: 24.8 }
+  ]},
+  { id: 'l9', behindPerson: false, muted: false, words: [
+    { text: 'Subscribe', start: 25.2, end: 26.0 },
+    { text: 'කරන්න', start: 26.0, end: 26.7 },
+    { text: 'අමතක', start: 26.7, end: 27.3 },
+    { text: 'කරන්න', start: 27.3, end: 27.7 },
+    { text: 'එපා!', start: 27.7, end: 28.1 }
+  ]}
+];
+
+const LEADERBOARD_DATA = [
+  { rank: 1, name: 'Kavindu Perera', handle: '@kavinducooks', videos: 48, hours: 21.4, badge: 'Top Creator' },
+  { rank: 2, name: 'Dilani Silva', handle: '@dilanivlogs', videos: 39, hours: 18.2, badge: 'Gold' },
+  { rank: 3, name: 'Tharindu Jayawardena', handle: '@tharindutech', videos: 34, hours: 15.8, badge: 'Silver' },
+  { rank: 4, name: 'Nethmi Fernando', handle: '@nethmistyle', videos: 27, hours: 12.1, badge: 'Rising' },
+  { rank: 5, name: 'Shehan Bandara', handle: '@gamezalk', videos: 22, hours: 9.6, badge: 'Creator' },
+];
+
+const FAQ_DATA = [
+  { q: 'How do I auto-generate Sinhala captions?', a: 'Drop in your video and choose who writes the words. Capify writes the Sinhala and English words and times every word to the audio. Then fix any word with Singlish typing, pick a look, and export.' },
+  { q: 'Does it work on my phone as well as desktop?', a: 'Yes! This build is fully responsive for both desktop and mobile browsers. On mobile, the editor switches to a thumb-friendly bottom dock for Looks, Captions, Tools, and Timeline.' },
+  { q: 'Do I need a Gemini key?', a: 'No. You can use the built-in browser timing, Script to captions, or SRT/VTT import with zero keys. If you want AI audio transcription via Gemini, you can optionally enter your own free Gemini API key in Settings.' },
+  { q: 'Can I download Sinhala subtitles (SRT) for CapCut or YouTube?', a: 'Yes. Export Unicode SRT, legacy FM-Abhaya SRT for older CapCut setups, or plain TXT — with global time-offset adjustment.' },
+  { q: 'Which languages does it handle?', a: 'Sinhala, English, and both mixed in the same sentence, the way people really talk. You can also stack up to 5 caption layers in Studio mode.' },
+];
+
+const SINGLISH_DICT = {
+  ayubowan: ['ආයුබෝවන්', 'ආයුබොවන්', 'ආයුබෝවන්!'],
+  oyala: ['ඔයාලා', 'ඔයාල', 'ඔයාලට'],
+  oyalata: ['ඔයාලට', 'ඔයාලාට', 'ඔයාලට!'],
+  niyamai: ['නියමයි', 'නියමෛ', 'ණියමෛ'],
+  kohomada: ['කොහොමද', 'කොහොමද?', 'කොහොමඳ'],
+  gedara: ['ගෙදර', 'ගෙදරට', 'ගෙදරින්'],
+  aluth: ['අලුත්', 'අළුත්', 'අලුත්ම'],
+  hadamu: ['හදමු', 'හදමුද', 'හදන්න'],
+  ada: ['අද', 'අදත්', 'අදට'],
+  api: ['අපි', 'අපිත්', 'අපිට'],
+  ekak: ['එකක්', 'එකක්ම', 'එක'],
+  eka: ['එක', 'ඒක', 'එකට'],
+  thiyena: ['තියෙන', 'තියන', 'තියෙනවා'],
+  dewal: ['දේවල්', 'දෙවල්', 'දේ'],
+  witharai: ['විතරයි', 'විතරෛ', 'විතරක්'],
+  ehenam: ['එහෙනම්', 'එහෙනං', 'එහෙමනම්'],
+  balamu: ['බලමු', 'බලමුද', 'බලන්න'],
+  kiyala: ['කියලා', 'කියල', 'කියලාද'],
+  hodai: ['හොඳයි', 'හොදයි', 'හොඳෛ'],
+  lassanai: ['ලස්සනයි', 'ලස්සන', 'ලස්සනට'],
+  tikak: ['ටිකක්', 'ටිකක්ම', 'ටික'],
+  danna: ['දාන්න', 'දන්න', 'දැන්න'],
+  karanna: ['කරන්න', 'කරන්නේ', 'කරමු'],
+  karamu: ['කරමු', 'කරමුද', 'කරන්න'],
+  epa: ['එපා', 'එපා!', 'එපාද'],
+  dan: ['දැන්', 'දන්', 'දැන්ම'],
+  suwanda: ['සුවඳ', 'සුවද', 'සුවඳයි'],
+  mulimma: ['මුලින්ම', 'මුලින්', 'මුළින්ම'],
+  mulinma: ['මුලින්ම', 'මුලින්', 'මුළින්ම'],
+  sira: ['සිරා', 'සිරාවට', 'සිරාම'],
+  patta: ['පට්ට', 'පට්ටම', 'පට්ටයි'],
+  machan: ['මචන්', 'මචං', 'මචෝ'],
+  ow: ['ඔව්', 'ඔව්!', 'ඔව්නේ'],
+  na: ['නෑ', 'නැහැ', 'නා'],
+  naha: ['නැහැ', 'නෑ', 'නැත']
+};
+
+function transliterateSinglish(input) {
+  const clean = (input || '').trim();
+  if (!clean) return [];
+  const lower = clean.toLowerCase().replace(/[^a-z]/g, '');
+  if (SINGLISH_DICT[lower]) {
+    return [...SINGLISH_DICT[lower], clean];
+  }
+  const cons = {
+    'kh':'ඛ','gh':'ඝ','ch':'ච','jh':'ඣ','th':'ත','dh':'ද','ph':'ප','bh':'භ','sh':'ශ','gn':'ඥ',
+    'k':'ක','g':'ග','c':'ච','j':'ජ','t':'ට','d':'ඩ','n':'න','p':'ප','b':'බ','m':'ම',
+    'y':'ය','r':'ර','l':'ල','v':'ව','w':'ව','s':'ස','h':'හ','f':'ෆ'
+  };
+  const vowels = { 'aa':'ා','ae':'ැ','ee':'ී','ii':'ී','oo':'ූ','uu':'ූ','ai':'ෛ','au':'ෞ','a':'','e':'ෙ','i':'ි','o':'ො','u':'ු' };
+  const initVowels = { 'aa':'ආ','ae':'ඇ','ee':'ඊ','ii':'ඊ','oo':'ඌ','uu':'ඌ','ai':'ඓ','au':'ඖ','a':'අ','e':'එ','i':'ඉ','o':'ඔ','u':'උ' };
+  let out = '';
+  let i = 0;
+  while (i < lower.length) {
+    let matchedCons = '';
+    for (const len of [2, 1]) {
+      const sub = lower.slice(i, i + len);
+      if (cons[sub]) { matchedCons = sub; break; }
+    }
+    if (matchedCons) {
+      out += cons[matchedCons];
+      i += matchedCons.length;
+      let matchedV = '';
+      for (const len of [2, 1]) {
+        const sub = lower.slice(i, i + len);
+        if (vowels[sub] !== undefined) { matchedV = sub; break; }
+      }
+      if (matchedV) {
+        out += vowels[matchedV];
+        i += matchedV.length;
+      } else {
+        out += '්';
+      }
+    } else {
+      let matchedIV = '';
+      for (const len of [2, 1]) {
+        const sub = lower.slice(i, i + len);
+        if (initVowels[sub]) { matchedIV = sub; break; }
+      }
+      if (matchedIV) {
+        out += initVowels[matchedIV];
+        i += matchedIV.length;
+      } else {
+        out += lower[i];
+        i++;
+      }
+    }
+  }
+  return Array.from(new Set([out, clean])).filter(Boolean);
+}
+
+const state = {
+  view: 'home',
+  editorMode: 'quick',
+  activeToolTab: 'looks',
+  activeLookCategory: 'All',
+  mobileEditorTab: 'looks',
+  heroLookId: 'lime-star-pop',
+  timingDemo: 'word',
+  favorites: ['lime-star-pop', 'cyan-rise', 'tilted-sticker'],
+  applyScope: 'All',
+  focusMode: false,
+  singlishEnabled: true,
+  searchQuery: '',
+  selectedLineId: 'l1',
+  selectedWordIdx: 0,
+  activeLayer: 1,
+  totalLayers: 1,
+  snapEnabled: true,
+  timelineZoom: 1,
+  geminiKey: '',
+  projects: [],
+  currentProject: null,
+  history: [],
+  historyIdx: -1,
+  playback: {
+    playing: false,
+    time: 0,
+    duration: 28.19,
+    volume: 0.8,
+    muted: false,
+    zoom: 1,
+    hasVideoFile: false,
+    videoUrl: null,
+  },
+  popover: { open: false, lineId: null, wordIdx: null }
+};
+
+function createDefaultProject(name = 'Gameza demo', lines = null) {
+  return {
+    id: 'proj_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+    name,
+    updatedAt: new Date().toISOString(),
+    lookId: 'lime-star-pop',
+    aspectRatio: '9:16',
+    style: {
+      fontFamily: 'Noto Sans Sinhala',
+      fontSize: 34,
+      wordSpacing: 10,
+      verticalPos: 74,
+      textColor: '#ffffff',
+      activeColor: '#c8f53b',
+      bgColor: '#7c3aed',
+      bgEnabled: false,
+      bgRadius: 12,
+      glowEnabled: true,
+      glowIntensity: 18,
+      strokeWidth: 4,
+      behindPerson: false,
+      wordTiming: true,
+      customText: '',
+      customTextPos: 14,
+      soundFx: 'none',
+      musicTrack: 'none'
+    },
+    lines: JSON.parse(JSON.stringify(lines || SAMPLE_LINES))
+  };
+}
+
+function loadPersistedState() {
+  try {
+    const raw = localStorage.getItem('capify_projects_v1');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) state.projects = parsed;
+    }
+    const key = localStorage.getItem('capify_gemini_key');
+    if (key) state.geminiKey = key;
+  } catch (e) {}
+  if (state.projects.length === 0) state.projects = [createDefaultProject('Gameza demo')];
+  state.currentProject = state.projects[0];
+  recomputeDuration();
+}
+
+function saveProjects() {
+  try {
+    if (state.currentProject) {
+      state.currentProject.updatedAt = new Date().toISOString();
+      const idx = state.projects.findIndex(p => p.id === state.currentProject.id);
+      if (idx >= 0) state.projects[idx] = state.currentProject;
+      else state.projects.unshift(state.currentProject);
+    }
+    localStorage.setItem('capify_projects_v1', JSON.stringify(state.projects));
+    const el = document.getElementById('editor-save-status');
+    if (el) el.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-limebrand"></span> Saved';
+  } catch (e) {}
+}
+
+function pushHistory() {
+  if (!state.currentProject) return;
+  const snap = JSON.stringify(state.currentProject.lines);
+  state.history = state.history.slice(0, state.historyIdx + 1);
+  state.history.push(snap);
+  state.historyIdx = state.history.length - 1;
+}
+
+function undoEdit() {
+  if (state.historyIdx > 0) {
+    state.historyIdx--;
+    state.currentProject.lines = JSON.parse(state.history[state.historyIdx]);
+    recomputeDuration();
+    renderEditorPanels();
+    drawEditorFrame();
+    showToast('Undid last change');
+  }
+}
+
+function redoEdit() {
+  if (state.historyIdx < state.history.length - 1) {
+    state.historyIdx++;
+    state.currentProject.lines = JSON.parse(state.history[state.historyIdx]);
+    recomputeDuration();
+    renderEditorPanels();
+    drawEditorFrame();
+    showToast('Redid change');
+  }
+}
+
+function recomputeDuration() {
+  const lines = state.currentProject?.lines || [];
+  let maxEnd = 10;
+  lines.forEach(l => l.words.forEach(w => { if (w.end > maxEnd) maxEnd = w.end; }));
+  const vid = document.getElementById('source-video-el');
+  if (state.playback.hasVideoFile && vid && isFinite(vid.duration) && vid.duration > 0) {
+    maxEnd = Math.max(maxEnd, vid.duration);
+  }
+  state.playback.duration = Number(maxEnd.toFixed(2));
+  const scrub = document.getElementById('transport-scrubber');
+  const durEl = document.getElementById('transport-duration');
+  if (scrub) scrub.max = state.playback.duration;
+  if (durEl) durEl.textContent = formatTime(state.playback.duration);
+}
+
+function showToast(msg, type = 'info') {
+  const c = document.getElementById('toast-container');
+  const el = document.createElement('div');
+  const border = type === 'error' ? 'border-red-500/40' : 'border-limebrand/40';
+  el.className = `pointer-events-auto glass ${border} rounded-xl px-4 py-2.5 text-xs sm:text-sm text-white shadow-xl flex items-center gap-2 transition-all`;
+  el.innerHTML = `<span class="w-2 h-2 rounded-full ${type === 'error' ? 'bg-red-400' : 'bg-limebrand'} shrink-0"></span><span>${msg}</span>`;
+  c.appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 250); }, 2800);
+}
+
+function formatTime(sec) {
+  const s = Math.max(0, sec || 0);
+  const mins = Math.floor(s / 60);
+  const rem = (s % 60).toFixed(1).padStart(4, '0');
+  return `${String(mins).padStart(2, '0')}:${rem}`;
+}
+
+function formatSRTTime(sec) {
+  const s = Math.max(0, sec || 0);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const secs = Math.floor(s % 60);
+  const ms = Math.floor((s - Math.floor(s)) * 1000);
+  return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(secs).padStart(2,'0')},${String(ms).padStart(3,'0')}`;
+}
+
+function toFMAbhaya(text) {
+  const map = {
+    'අ':'w','ආ':'wd','ඇ':'we','ඈ':'wE','ඉ':'b','ඊ':'B','උ':'W','ඌ':'W!','එ':'t','ඒ':'ta','ඔ':'T','ඕ':'Ta',
+    'ක':'l','ඛ':'L','ග':'K','ඝ':'Z','ච':'p','ජ':'c','ට':'g','ඩ':'v','ණ':'K','ත':'f;','ද':'o','න':'k',
+    'ප':'m','බ':'n','භ':'N','ම':'u','ය':'h','ර':'r','ල':'f','ව':'j','ශ':'Y','ෂ':'I','ස':'i','හ':'y',
+    'ා':'d','ැ':'e','ෑ':'E','ි':'s','ී':'S','ු':'q','ූ':'Q','ෙ':'f','ේ':'f','ො':'f','ෝ':'f','්':'a','ං':'x'
+  };
+  return Array.from(text).map(ch => map[ch] || ch).join('');
+}
+
+function openModal(html) {
+  const b = document.getElementById('modal-backdrop');
+  const c = document.getElementById('modal-content');
+  c.innerHTML = html;
+  b.classList.remove('hidden');
+  if (window.lucide) lucide.createIcons();
+}
+
+function closeModal() {
+  document.getElementById('modal-backdrop').classList.add('hidden');
+}
+
+document.getElementById('modal-backdrop').addEventListener('click', (e) => {
+  if (e.target.id === 'modal-backdrop') closeModal();
+});
+
+function openView(viewName) {
+  state.view = viewName;
+  const portal = document.getElementById('portal-shell');
+  const editor = document.getElementById('editor-shell');
+  if (viewName === 'editor') {
+    portal.classList.add('hidden');
+    editor.classList.remove('hidden');
+    initEditor();
+    return;
+  }
+  editor.classList.add('hidden');
+  portal.classList.remove('hidden');
+  state.playback.playing = false;
+
+  ['home', 'looks', 'projects', 'leaderboard', 'script'].forEach(v => {
+    const el = document.getElementById('view-' + v);
+    if (el) el.classList.toggle('hidden', v !== viewName);
+  });
+
+  document.querySelectorAll('.nav-link').forEach(btn => {
+    const active = btn.dataset.nav === viewName;
+    btn.classList.toggle('bg-white/10', active);
+    btn.classList.toggle('text-white', active);
+  });
+
+  if (viewName === 'looks') renderLooksGallery();
+  if (viewName === 'projects') renderProjectsView();
+  if (viewName === 'leaderboard') renderLeaderboardView();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (window.lucide) lucide.createIcons();
+}
+
+function toggleMobileMenu(force) {
+  const m = document.getElementById('mobile-menu');
+  if (typeof force === 'boolean') m.classList.toggle('hidden', !force);
+  else m.classList.toggle('hidden');
+}
+
+function scrollToHowItWorks() {
+  openView('home');
+  setTimeout(() => {
+    const el = document.getElementById('how-it-works');
+    if (el) el.scrollIntoView({ behavior: 'smooth' });
+  }, 60);
+}
+
+function openSampleInEditor(mode = 'quick', lookId = null) {
+  let sample = state.projects.find(p => p.name === 'Gameza demo');
+  if (!sample) {
+    sample = createDefaultProject('Gameza demo');
+    state.projects.unshift(sample);
+  }
+  state.currentProject = sample;
+  if (lookId) applyLookPreset(lookId, false);
+  state.editorMode = mode;
+  state.playback.hasVideoFile = false;
+  state.playback.videoUrl = null;
+  state.playback.time = 0;
+  recomputeDuration();
+  pushHistory();
+  openView('editor');
+}
+
+function exitEditor() {
+  state.playback.playing = false;
+  const vid = document.getElementById('source-video-el');
+  if (vid) vid.pause();
+  openView('home');
+}
+
+function renderHeroWidgets() {
+  const heroLooks = ['lime-star-pop', 'gradient-type-box', 'cyan-rise', 'hot-letter-type', 'peach-word-pill'];
+  const pillsEl = document.getElementById('hero-look-pills');
+  pillsEl.innerHTML = heroLooks.map(id => {
+    const l = CAPTION_LOOKS.find(x => x.id === id);
+    const active = state.heroLookId === id;
+    return `<button onclick="setHeroLook('${id}')" class="px-2.5 py-1 rounded-full text-[11px] font-medium transition ${active ? 'bg-limebrand text-black font-bold' : 'bg-white/5 text-zinc-300 hover:bg-white/10'}">${l.name}</button>`;
+  }).join('');
+
+  const words = ['අද', 'අපි', 'අලුත්', 'recipe', 'එකක්', 'හදමු', 'ගෙදර', 'තියෙන'];
+  const stripEl = document.getElementById('hero-words-strip');
+  stripEl.innerHTML = words.map((w, i) => `
+    <span class="hero-strip-chip px-2.5 py-1 rounded-lg text-xs sinhala-text whitespace-nowrap transition ${i === 1 ? 'bg-limebrand text-black font-bold' : 'bg-white/5 text-zinc-300'}">${w}</span>
+  `).join('');
+}
+
+function setHeroLook(id) {
+  state.heroLookId = id;
+  renderHeroWidgets();
+}
+
+function renderMarquee() {
+  const track = document.getElementById('home-looks-marquee');
+  const cards = [...CAPTION_LOOKS.slice(0, 12), ...CAPTION_LOOKS.slice(0, 12)];
+  track.innerHTML = cards.map(l => `
+    <button onclick="openSampleInEditor('quick', '${l.id}')" class="w-44 sm:w-52 shrink-0 rounded-2xl glass p-3 text-left hover:border-limebrand/50 transition group">
+      <div class="aspect-[9/14] rounded-xl bg-gradient-to-br from-zinc-900 via-zinc-950 to-black border border-white/10 flex flex-col items-center justify-center p-3 relative overflow-hidden">
+        <div class="absolute inset-0 opacity-25" style="background: radial-gradient(circle at 50% 35%, ${l.active}, transparent 70%)"></div>
+        <div class="relative z-10 text-center sinhala-text font-extrabold text-lg leading-snug" style="transform: rotate(${l.tilt}deg)">
+          <span style="color:${l.text}">අද අපි </span>
+          <span class="px-2 py-0.5 rounded-md inline-block" style="color:${l.active}; background:${l.pill ? l.bg : 'transparent'}; text-shadow: 0 0 14px ${l.glow};">අලුත්</span>
+          <span class="block mt-0.5" style="color:${l.text}">recipe එකක්</span>
+        </div>
+      </div>
+      <div class="mt-2.5 flex items-center justify-between">
+        <span class="text-xs font-semibold text-white group-hover:text-limebrand transition truncate">${l.name}</span>
+        <span class="text-[10px] px-2 py-0.5 rounded-full bg-white/5 text-zinc-400">${l.category}</span>
+      </div>
+    </button>
+  `).join('');
+}
+
+function setTimingDemo(mode) {
+  state.timingDemo = mode;
+  document.getElementById('timing-btn-word').className = mode === 'word'
+    ? 'px-4 py-1.5 rounded-full text-xs font-semibold bg-limebrand text-black transition'
+    : 'px-4 py-1.5 rounded-full text-xs font-semibold text-zinc-400 hover:text-white transition';
+  document.getElementById('timing-btn-line').className = mode === 'line'
+    ? 'px-4 py-1.5 rounded-full text-xs font-semibold bg-limebrand text-black transition'
+    : 'px-4 py-1.5 rounded-full text-xs font-semibold text-zinc-400 hover:text-white transition';
+  document.getElementById('timing-demo-desc').textContent = mode === 'word'
+    ? "Each word lights up the moment it's said."
+    : 'Whole sentence appears at once and lingers.';
+}
+
+function renderFAQ() {
+  const el = document.getElementById('faq-list');
+  el.innerHTML = FAQ_DATA.map((item, idx) => `
+    <div class="glass rounded-2xl overflow-hidden">
+      <button onclick="toggleFAQ(${idx})" class="w-full px-5 py-4 text-left flex items-center justify-between gap-4 hover:bg-white/5 transition">
+        <span class="font-semibold text-sm sm:text-base text-white">${item.q}</span>
+        <i data-lucide="chevron-down" id="faq-icon-${idx}" class="w-4 h-4 text-zinc-400 transition-transform shrink-0"></i>
+      </button>
+      <div id="faq-body-${idx}" class="hidden px-5 pb-4 text-sm text-zinc-400 leading-relaxed">${item.a}</div>
+    </div>
+  `).join('');
+}
+
+function toggleFAQ(idx) {
+  const body = document.getElementById(`faq-body-${idx}`);
+  const icon = document.getElementById(`faq-icon-${idx}`);
+  const hidden = body.classList.contains('hidden');
+  body.classList.toggle('hidden', !hidden);
+  icon.style.transform = hidden ? 'rotate(180deg)' : 'rotate(0deg)';
+}
+
+let heroTick = 0;
+function startHeroLoop() {
+  setInterval(() => {
+    if (state.view !== 'home') return;
+    heroTick += 0.05;
+    const canvas = document.getElementById('hero-phone-canvas');
+    if (canvas) {
+      const ctx = canvas.getContext('2d');
+      drawStylizedScene(ctx, canvas.width, canvas.height, heroTick, false);
+      const look = CAPTION_LOOKS.find(l => l.id === state.heroLookId) || CAPTION_LOOKS[0];
+      const demoWords = SAMPLE_LINES[1].words;
+      const t = (heroTick % 3.2) + 1.8;
+      drawCaptionLineOnCanvas(ctx, canvas.width, canvas.height, demoWords, t, {
+        fontFamily: 'Noto Sans Sinhala',
+        fontSize: 28,
+        wordSpacing: 8,
+        verticalPos: 70,
+        textColor: look.text,
+        activeColor: look.active,
+        bgColor: look.bg,
+        bgEnabled: look.pill,
+        bgRadius: 10,
+        glowEnabled: true,
+        glowIntensity: 16,
+        strokeWidth: 3,
+        wordTiming: true,
+        tilt: look.tilt,
+        anim: look.anim
+      });
+    }
+    const demoEl = document.getElementById('timing-demo-words');
+    if (demoEl) {
+      const words = ['අද', 'අපි', 'අලුත්', 'recipe', 'එකක්', 'හදමු'];
+      const activeIdx = Math.floor(heroTick * 2) % words.length;
+      demoEl.innerHTML = words.map((w, i) => {
+        if (state.timingDemo === 'line') return `<span class="text-limebrand">${w}</span>`;
+        return `<span class="${i === activeIdx ? 'text-black bg-limebrand px-2.5 py-0.5 rounded-lg scale-105' : 'text-zinc-400'} transition-all">${w}</span>`;
+      }).join('');
+    }
+    const chips = document.querySelectorAll('.hero-strip-chip');
+    if (chips.length) {
+      const activeIdx = Math.floor(heroTick * 2) % chips.length;
+      chips.forEach((c, i) => {
+        c.className = `hero-strip-chip px-2.5 py-1 rounded-lg text-xs sinhala-text whitespace-nowrap transition ${i === activeIdx ? 'bg-limebrand text-black font-bold' : 'bg-white/5 text-zinc-300'}`;
+      });
+      const hw = document.getElementById('hero-active-word');
+      if (hw) hw.textContent = chips[activeIdx].textContent;
+    }
+  }, 50);
+}
+
+let galleryCat = 'All';
+function renderLooksGallery() {
+  const cats = ['All', 'Trending', 'Bold', 'Motion', 'Glow', 'Cinematic', 'Clean', 'Social'];
+  document.getElementById('looks-gallery-filters').innerHTML = cats.map(c => `
+    <button onclick="galleryCat='${c}'; renderLooksGallery()" class="px-3.5 py-1.5 rounded-full text-xs font-semibold transition ${galleryCat === c ? 'bg-limebrand text-black' : 'glass text-zinc-300 hover:text-white'}">${c}</button>
+  `).join('');
+
+  const items = galleryCat === 'All' ? CAPTION_LOOKS : CAPTION_LOOKS.filter(l => l.category === galleryCat);
+  document.getElementById('looks-gallery-grid').innerHTML = items.map(l => `
+    <button onclick="openSampleInEditor('quick', '${l.id}')" class="glass rounded-2xl p-3 text-left hover:border-limebrand/60 transition group">
+      <div class="aspect-[9/13] rounded-xl bg-zinc-950 border border-white/10 flex flex-col items-center justify-center p-3 relative overflow-hidden">
+        <div class="absolute inset-0 opacity-25" style="background: radial-gradient(circle at 50% 40%, ${l.active}, transparent 70%)"></div>
+        <div class="relative z-10 text-center sinhala-text font-bold text-base" style="transform: rotate(${l.tilt}deg)">
+          <span style="color:${l.text}">ඔයාගේ </span>
+          <span class="px-2 py-0.5 rounded-md" style="color:${l.active}; background:${l.pill ? l.bg : 'transparent'}; text-shadow:0 0 12px ${l.glow}">video</span>
+          <span class="block mt-0.5" style="color:${l.text}">එකට</span>
+        </div>
+      </div>
+      <div class="mt-2.5 flex items-center justify-between">
+        <span class="text-xs font-semibold text-white group-hover:text-limebrand truncate">${l.name}</span>
+        <span class="text-[10px] text-zinc-400">${l.category}</span>
+      </div>
+    </button>
+  `).join('');
+}
+
+function renderProjectsView() {
+  const grid = document.getElementById('projects-grid');
+  grid.innerHTML = state.projects.map(p => {
+    const wordCount = p.lines.reduce((acc, l) => acc + l.words.length, 0);
+    return `
+      <div class="glass rounded-2xl p-5 flex flex-col justify-between gap-4 hover:border-limebrand/40 transition">
+        <div>
+          <div class="flex items-center justify-between gap-2">
+            <span class="px-2.5 py-0.5 rounded-full bg-white/10 text-[11px] font-mono text-zinc-300">${p.aspectRatio}</span>
+            <button onclick="deleteProject('${p.id}')" class="p-1.5 rounded-lg hover:bg-red-500/20 text-zinc-400 hover:text-red-400 transition" title="Delete project"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+          </div>
+          <h3 class="text-lg font-bold text-white mt-3 truncate">${p.name}</h3>
+          <p class="text-xs text-zinc-400 mt-1">${p.lines.length} lines · ${wordCount} words</p>
+        </div>
+        <button onclick="openProjectById('${p.id}')" class="w-full py-2.5 rounded-xl bg-limebrand text-black font-bold text-sm hover:brightness-105 transition">Open in Editor</button>
+      </div>
+    `;
+  }).join('');
+  if (window.lucide) lucide.createIcons();
+}
+
+function openProjectById(id) {
+  const p = state.projects.find(x => x.id === id);
+  if (!p) return;
+  state.currentProject = p;
+  recomputeDuration();
+  pushHistory();
+  openView('editor');
+}
+
+function deleteProject(id) {
+  if (state.projects.length <= 1) { showToast('Keep at least one project', 'error'); return; }
+  state.projects = state.projects.filter(p => p.id !== id);
+  if (state.currentProject?.id === id) state.currentProject = state.projects[0];
+  saveProjects();
+  renderProjectsView();
+  showToast('Project deleted');
+}
+
+function renderLeaderboardView() {
+  document.getElementById('leaderboard-table').innerHTML = `
+    <div class="divide-y divide-white/10">
+      ${LEADERBOARD_DATA.map(r => `
+        <div class="p-4 sm:px-6 flex items-center justify-between gap-4 hover:bg-white/5 transition">
+          <div class="flex items-center gap-4">
+            <div class="w-8 h-8 rounded-full ${r.rank === 1 ? 'bg-limebrand text-black' : 'bg-white/10 text-white'} font-extrabold text-sm flex items-center justify-center">${r.rank}</div>
+            <div>
+              <div class="font-bold text-white text-sm sm:text-base">${r.name}</div>
+              <div class="text-xs text-zinc-400">${r.handle}</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-4 sm:gap-8 text-right">
+            <div><div class="font-bold text-white text-sm">${r.videos}</div><div class="text-[11px] text-zinc-500">videos</div></div>
+            <div><div class="font-bold text-limebrand text-sm">${r.hours}h</div><div class="text-[11px] text-zinc-500">edited</div></div>
+          </div>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function fillSampleScript() {
+  document.getElementById('script-input-area').value =
+    'ආයුබෝවන් ඔයාලට!\nඅද අපි අලුත් recipe එකක් හදමු.\nගෙදර තියෙන දේවල් විතරයි.\nඑහෙනම් බලමු කොහොමද හදන්නේ කියලා.';
+}
+
+function handleScriptFileImport(e) {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    document.getElementById('script-input-area').value = reader.result;
+    showToast(`Imported ${file.name}`);
+  };
+  reader.readAsText(file);
+}
+
+let pendingScriptVideoUrl = null;
+function handleScriptVideoAttach(e) {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  pendingScriptVideoUrl = URL.createObjectURL(file);
+  document.getElementById('script-video-label').textContent = file.name;
+}
+
+function parseScriptOrSubtitles(raw, wordsPerLine, pace) {
+  const trimmed = raw.trim();
+  const srtRegex = /(\d{2}:\d{2}:\d{2}[,.]\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2}[,.]\d{3})[\r\n]+([\s\S]*?)(?=\r?\n\r?\n|\s*$)/g;
+  const parsedLines = [];
+  let match;
+  const toSec = (ts) => {
+    const [hms, ms] = ts.replace(',', '.').split('.');
+    const [h, m, s] = hms.split(':').map(Number);
+    return h * 3600 + m * 60 + s + Number('0.' + ms);
+  };
+  while ((match = srtRegex.exec(trimmed)) !== null) {
+    const start = toSec(match[1]);
+    const end = toSec(match[2]);
+    const txt = match[3].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+    const ws = txt.split(' ').filter(Boolean);
+    if (!ws.length) continue;
+    const step = (end - start) / ws.length;
+    parsedLines.push({
+      id: 'l_' + (parsedLines.length + 1),
+      behindPerson: false,
+      muted: false,
+      words: ws.map((w, idx) => ({
+        text: w,
+        start: Number((start + idx * step).toFixed(2)),
+        end: Number((start + (idx + 1) * step).toFixed(2))
+      }))
+    });
+  }
+  if (parsedLines.length > 0) return parsedLines;
+
+  const tokens = trimmed.replace(/\n+/g, ' ').split(/\s+/).filter(Boolean);
+  let cursor = 0.3;
+  for (let i = 0; i < tokens.length; i += wordsPerLine) {
+    const chunk = tokens.slice(i, i + wordsPerLine);
+    const words = chunk.map(w => {
+      const dur = Math.max(0.24, pace * (0.8 + Math.min(w.length, 10) * 0.04));
+      const obj = { text: w, start: Number(cursor.toFixed(2)), end: Number((cursor + dur).toFixed(2)) };
+      cursor += dur + 0.04;
+      return obj;
+    });
+    cursor += 0.18;
+    parsedLines.push({ id: 'l_' + (parsedLines.length + 1), behindPerson: false, muted: false, words });
+  }
+  return parsedLines;
+}
+
+function generateFromScript() {
+  const raw = document.getElementById('script-input-area').value.trim();
+  if (!raw) { showToast('Please paste a script or import a file first', 'error'); return; }
+  const wpl = parseInt(document.getElementById('script-words-per-line').value, 10) || 4;
+  const pace = parseFloat(document.getElementById('script-pace').value) || 0.42;
+  const lines = parseScriptOrSubtitles(raw, wpl, pace);
+  const proj = createDefaultProject('Script project', lines);
+  state.projects.unshift(proj);
+  state.currentProject = proj;
+  if (pendingScriptVideoUrl) {
+    loadVideoUrlIntoEditor(pendingScriptVideoUrl);
+    pendingScriptVideoUrl = null;
+  } else {
+    state.playback.hasVideoFile = false;
+  }
+  saveProjects();
+  recomputeDuration();
+  pushHistory();
+  openView('editor');
+  showToast(`Timed ${lines.length} lines word-by-word!`);
+}
+
+function handleQuickVideoUpload(e) {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  const name = file.name.replace(/\.[^/.]+$/, '');
+  const proj = createDefaultProject(name);
+  state.projects.unshift(proj);
+  state.currentProject = proj;
+  saveProjects();
+  openView('editor');
+  loadVideoUrlIntoEditor(url);
+  showToast(`Loaded "${file.name}" — auto-timed captions ready`);
+}
+
+function loadVideoUrlIntoEditor(url) {
+  const vid = document.getElementById('source-video-el');
+  state.playback.videoUrl = url;
+  state.playback.hasVideoFile = true;
+  vid.src = url;
+  vid.onloadedmetadata = () => {
+    recomputeDuration();
+    drawEditorFrame();
+  };
+}
+
+const TOOL_RAIL_ITEMS = [
+  { id: 'looks', icon: 'wand-2', label: 'Looks' },
+  { id: 'surprise', icon: 'shuffle', label: 'Surprise me' },
+  { id: 'typography', icon: 'type', label: 'Typography' },
+  { id: 'colors', icon: 'palette', label: 'Colors' },
+  { id: 'glow', icon: 'sparkles', label: 'Glow' },
+  { id: 'bg', icon: 'square', label: 'Box' },
+  { id: 'position', icon: 'move-vertical', label: 'Position' },
+  { id: 'layers', icon: 'layers', label: 'Layers' },
+  { id: 'layout', icon: 'align-center', label: 'Timing' },
+  { id: 'fx', icon: 'volume-2', label: 'Sound FX' },
+  { id: 'music', icon: 'music', label: 'Music' },
+  { id: 'customtext', icon: 'heading', label: 'Custom Text' },
+  { id: 'media', icon: 'film', label: 'Media' },
+];
+
+function initEditor() {
+  if (!state.currentProject) state.currentProject = state.projects[0];
+  document.getElementById('editor-project-title').value = state.currentProject.name;
+  setEditorMode(state.editorMode, false);
+  setAspectRatio(state.currentProject.aspectRatio, false);
+  renderToolRail();
+  renderEditorPanels();
+  drawEditorFrame();
+  if (window.lucide) lucide.createIcons();
+}
+
+function setEditorMode(mode, rerender = true) {
+  state.editorMode = mode;
+  document.getElementById('mode-btn-quick').className = mode === 'quick'
+    ? 'px-3 sm:px-4 py-1 rounded-full text-xs font-semibold bg-limebrand text-black transition'
+    : 'px-3 sm:px-4 py-1 rounded-full text-xs font-semibold text-zinc-400 hover:text-white transition';
+  document.getElementById('mode-btn-studio').className = mode === 'studio'
+    ? 'px-3 sm:px-4 py-1 rounded-full text-xs font-semibold bg-limebrand text-black transition'
+    : 'px-3 sm:px-4 py-1 rounded-full text-xs font-semibold text-zinc-400 hover:text-white transition';
+
+  const dock = document.getElementById('studio-timeline-dock');
+  if (mode === 'studio') {
+    dock.classList.remove('lg:hidden');
+    dock.classList.add('lg:flex');
+  } else {
+    dock.classList.add('lg:hidden');
+    dock.classList.remove('lg:flex');
+  }
+  if (rerender) renderEditorPanels();
+}
+
+function setMobileEditorTab(tab) {
+  state.mobileEditorTab = tab;
+  document.querySelectorAll('.mobile-tab-btn').forEach(b => {
+    const active = b.dataset.mtab === tab;
+    b.classList.toggle('text-limebrand', active);
+    b.classList.toggle('text-zinc-400', !active);
+  });
+  renderMobilePanel();
+}
+
+function renderToolRail() {
+  const rail = document.getElementById('desktop-tool-rail');
+  rail.innerHTML = TOOL_RAIL_ITEMS.map(t => {
+    const active = state.activeToolTab === t.id;
+    return `
+      <button onclick="onToolRailClick('${t.id}')" title="${t.label}" class="w-10 h-10 rounded-xl flex items-center justify-center transition ${active ? 'bg-limebrand text-black shadow' : 'text-zinc-400 hover:text-white hover:bg-white/5'}">
+        <i data-lucide="${t.icon}" class="w-4 h-4"></i>
+      </button>
+    `;
+  }).join('');
+}
+
+function onToolRailClick(id) {
+  if (id === 'surprise') {
+    const rand = CAPTION_LOOKS[Math.floor(Math.random() * CAPTION_LOOKS.length)];
+    applyLookPreset(rand.id);
+    showToast(`Applied "${rand.name}"`);
+    return;
+  }
+  state.activeToolTab = id;
+  renderToolRail();
+  renderLeftPanel();
+  if (window.lucide) lucide.createIcons();
+}
+
+function renderEditorPanels() {
+  renderLeftPanel();
+  renderRightPanel();
+  renderStudioTimeline();
+  renderMobilePanel();
+  if (window.lucide) lucide.createIcons();
+}
+
+function getLeftPanelHTML() {
+  const p = state.currentProject;
+  const s = p.style;
+  const tab = state.activeToolTab;
+
+  const scopeBar = state.editorMode === 'studio' ? `
+    <div class="px-3.5 py-2 border-b border-white/10 bg-black/30 flex items-center justify-between gap-2">
+      <span class="text-[11px] text-zinc-400">Apply to</span>
+      <div class="flex items-center gap-1">
+        ${['All', 'Caption', 'Selected', 'Word'].map(sc => `
+          <button onclick="state.applyScope='${sc}'; renderEditorPanels()" class="px-2 py-0.5 rounded-md text-[10px] font-semibold ${state.applyScope === sc ? 'bg-limebrand text-black' : 'bg-white/5 text-zinc-400'}">${sc}</button>
+        `).join('')}
+      </div>
+    </div>
+  ` : '';
+
+  if (tab === 'looks') {
+    const cats = ['All', 'Favorites', 'Trending', 'Bold', 'Motion', 'Glow', 'Cinematic', 'Clean', 'Social'];
+    const filtered = state.activeLookCategory === 'All' ? CAPTION_LOOKS
+      : state.activeLookCategory === 'Favorites' ? CAPTION_LOOKS.filter(l => state.favorites.includes(l.id))
+      : CAPTION_LOOKS.filter(l => l.category === state.activeLookCategory);
+
+    return `
+      <div class="px-4 py-3 border-b border-white/10 flex items-center justify-between">
+        <span class="font-bold text-sm">Choose a style</span>
+        <button onclick="onToolRailClick('surprise')" class="text-xs text-limebrand hover:underline flex items-center gap-1"><i data-lucide="shuffle" class="w-3 h-3"></i> Surprise me</button>
+      </div>
+      ${scopeBar}
+      <div class="px-3 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar border-b border-white/10 shrink-0">
+        ${cats.map(c => `
+          <button onclick="state.activeLookCategory='${c}'; renderEditorPanels()" class="px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap ${state.activeLookCategory === c ? 'bg-limebrand text-black font-bold' : 'bg-white/5 text-zinc-400 hover:text-white'}">${c}</button>
+        `).join('')}
+      </div>
+      <div class="flex-1 overflow-y-auto p-3 grid grid-cols-2 gap-2.5 content-start">
+        ${filtered.map(l => {
+          const active = p.lookId === l.id;
+          const isFav = state.favorites.includes(l.id);
+          return `
+            <div onclick="applyLookPreset('${l.id}')" class="cursor-pointer rounded-xl p-2.5 border transition relative ${active ? 'border-limebrand bg-limebrand/10' : 'border-white/10 bg-white/[0.03] hover:border-white/25'}">
+              <button onclick="event.stopPropagation(); toggleFavoriteLook('${l.id}')" class="absolute top-2 right-2 text-zinc-500 hover:text-limebrand">
+                <i data-lucide="star" class="w-3.5 h-3.5 ${isFav ? 'fill-limebrand text-limebrand' : ''}"></i>
+              </button>
+              <div class="h-14 rounded-lg bg-black/70 flex items-center justify-center sinhala-text font-bold text-sm mb-2">
+                <span class="px-2 py-0.5 rounded" style="color:${l.active}; background:${l.pill ? l.bg : 'transparent'}; text-shadow:0 0 10px ${l.glow}">නියමයි</span>
+              </div>
+              <div class="text-xs font-semibold text-white truncate">${l.name}</div>
+              <div class="text-[10px] text-zinc-400">${l.category}</div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+      <div class="p-3 border-t border-white/10 bg-black/40 flex items-center justify-between gap-2 shrink-0">
+        <div>
+          <div class="text-xs font-semibold flex items-center gap-1.5">Text behind the person <span class="px-1.5 py-0.5 rounded-full bg-limebrand text-black text-[9px] font-bold">New</span></div>
+          <div class="text-[11px] text-zinc-400">Depth-aware foreground mask</div>
+        </div>
+        <button onclick="toggleBehindPerson()" class="w-10 h-5 rounded-full transition relative ${s.behindPerson ? 'bg-limebrand' : 'bg-zinc-700'}">
+          <span class="absolute top-0.5 w-4 h-4 rounded-full bg-black transition-all ${s.behindPerson ? 'left-5' : 'left-0.5'}"></span>
+        </button>
+      </div>
+    `;
+  }
+
+  if (tab === 'typography') {
+    return `
+      <div class="px-4 py-3 border-b border-white/10 font-bold text-sm">Typography</div>
+      ${scopeBar}
+      <div class="p-4 space-y-4 overflow-y-auto flex-1">
+        <div>
+          <label class="block text-xs text-zinc-400 mb-1.5">Font family</label>
+          <select onchange="updateStyle('fontFamily', this.value)" class="w-full rounded-xl bg-black/60 border border-white/10 px-3 py-2 text-sm text-white">
+            <option value="Noto Sans Sinhala" ${s.fontFamily==='Noto Sans Sinhala'?'selected':''}>Noto Sans Sinhala (Clean)</option>
+            <option value="Noto Serif Sinhala" ${s.fontFamily==='Noto Serif Sinhala'?'selected':''}>Noto Serif Sinhala (Editorial)</option>
+            <option value="Inter" ${s.fontFamily==='Inter'?'selected':''}>Inter Bold</option>
+          </select>
+        </div>
+        <div>
+          <div class="flex justify-between text-xs mb-1"><span class="text-zinc-400">Font size</span><span class="font-mono text-limebrand">${s.fontSize}px</span></div>
+          <input type="range" min="20" max="64" value="${s.fontSize}" oninput="updateStyle('fontSize', parseInt(this.value))" class="w-full" />
+        </div>
+        <div>
+          <div class="flex justify-between text-xs mb-1"><span class="text-zinc-400">Word spacing</span><span class="font-mono text-limebrand">${s.wordSpacing}px</span></div>
+          <input type="range" min="4" max="24" value="${s.wordSpacing}" oninput="updateStyle('wordSpacing', parseInt(this.value))" class="w-full" />
+        </div>
+      </div>
+    `;
+  }
+
+  if (tab === 'colors' || tab === 'glow' || tab === 'bg') {
+    return `
+      <div class="px-4 py-3 border-b border-white/10 font-bold text-sm">Colors, Glow & Box</div>
+      ${scopeBar}
+      <div class="p-4 space-y-4 overflow-y-auto flex-1">
+        <div class="flex items-center justify-between">
+          <span class="text-xs text-zinc-300">Base text color</span>
+          <input type="color" value="${s.textColor}" onchange="updateStyle('textColor', this.value)" class="w-9 h-7 rounded bg-transparent border-0 cursor-pointer" />
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="text-xs text-zinc-300">Active word highlight</span>
+          <input type="color" value="${s.activeColor}" onchange="updateStyle('activeColor', this.value)" class="w-9 h-7 rounded bg-transparent border-0 cursor-pointer" />
+        </div>
+        <div>
+          <div class="flex justify-between text-xs mb-1"><span class="text-zinc-400">Stroke outline</span><span class="font-mono text-limebrand">${s.strokeWidth}px</span></div>
+          <input type="range" min="0" max="10" value="${s.strokeWidth}" oninput="updateStyle('strokeWidth', parseInt(this.value))" class="w-full" />
+        </div>
+        <div class="flex items-center justify-between pt-2 border-t border-white/10">
+          <span class="text-xs text-zinc-300">Glow effect</span>
+          <input type="checkbox" ${s.glowEnabled?'checked':''} onchange="updateStyle('glowEnabled', this.checked)" class="accent-limebrand w-4 h-4" />
+        </div>
+        <div class="flex items-center justify-between pt-2 border-t border-white/10">
+          <span class="text-xs text-zinc-300">Word background pill</span>
+          <input type="checkbox" ${s.bgEnabled?'checked':''} onchange="updateStyle('bgEnabled', this.checked)" class="accent-limebrand w-4 h-4" />
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="text-xs text-zinc-300">Pill color</span>
+          <input type="color" value="${s.bgColor.startsWith('#') ? s.bgColor : '#7c3aed'}" onchange="updateStyle('bgColor', this.value)" class="w-9 h-7 rounded bg-transparent border-0 cursor-pointer" />
+        </div>
+      </div>
+    `;
+  }
+
+  if (tab === 'position' || tab === 'layout' || tab === 'layers') {
+    return `
+      <div class="px-4 py-3 border-b border-white/10 font-bold text-sm">Position, Timing & Layers</div>
+      <div class="p-4 space-y-4 overflow-y-auto flex-1">
+        <div>
+          <div class="flex justify-between text-xs mb-1"><span class="text-zinc-400">Vertical position</span><span class="font-mono text-limebrand">${s.verticalPos}%</span></div>
+          <input type="range" min="15" max="90" value="${s.verticalPos}" oninput="updateStyle('verticalPos', parseInt(this.value))" class="w-full" />
+        </div>
+        <div class="flex items-center justify-between pt-2 border-t border-white/10">
+          <div>
+            <div class="text-xs font-semibold text-white">Word-by-word timing</div>
+            <div class="text-[11px] text-zinc-400">Highlight each word on beat</div>
+          </div>
+          <input type="checkbox" ${s.wordTiming?'checked':''} onchange="updateStyle('wordTiming', this.checked)" class="accent-limebrand w-4 h-4" />
+        </div>
+        <div class="pt-2 border-t border-white/10">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-semibold">Caption Layers (${state.activeLayer} of ${state.totalLayers})</span>
+            <button onclick="addCaptionLayer()" class="px-2 py-1 rounded-lg bg-limebrand text-black text-[11px] font-bold">+ Add Layer</button>
+          </div>
+          <p class="text-[11px] text-zinc-400">Stack up to 5 caption layers (e.g. English translation underneath Sinhala).</p>
+        </div>
+      </div>
+    `;
+  }
+
+  if (tab === 'fx' || tab === 'music') {
+    return `
+      <div class="px-4 py-3 border-b border-white/10 font-bold text-sm">Sound FX & Music</div>
+      <div class="p-4 space-y-4 overflow-y-auto flex-1">
+        <div>
+          <label class="block text-xs text-zinc-400 mb-1.5">Word Pop Sound FX</label>
+          <select onchange="updateStyle('soundFx', this.value); playSynthCue(this.value)" class="w-full rounded-xl bg-black/60 border border-white/10 px-3 py-2 text-sm text-white">
+            <option value="none" ${s.soundFx==='none'?'selected':''}>None</option>
+            <option value="pop" ${s.soundFx==='pop'?'selected':''}>Soft Pop</option>
+            <option value="click" ${s.soundFx==='click'?'selected':''}>Mechanical Click</option>
+            <option value="whoosh" ${s.soundFx==='whoosh'?'selected':''}>Subtle Tick</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs text-zinc-400 mb-1.5">Background Music</label>
+          <select onchange="updateStyle('musicTrack', this.value)" class="w-full rounded-xl bg-black/60 border border-white/10 px-3 py-2 text-sm text-white">
+            <option value="none" ${s.musicTrack==='none'?'selected':''}>None</option>
+            <option value="lofi" ${s.musicTrack==='lofi'?'selected':''}>Colombo Lo-Fi Beat</option>
+            <option value="upbeat" ${s.musicTrack==='upbeat'?'selected':''}>Creator Upbeat</option>
+          </select>
+        </div>
+      </div>
+    `;
+  }
+
+  if (tab === 'customtext') {
+    return `
+      <div class="px-4 py-3 border-b border-white/10 font-bold text-sm">Custom Text Overlay</div>
+      <div class="p-4 space-y-4 overflow-y-auto flex-1">
+        <div>
+          <label class="block text-xs text-zinc-400 mb-1.5">Top / Title overlay text</label>
+          <input type="text" value="${s.customText || ''}" oninput="updateStyle('customText', this.value)" placeholder="e.g. Part 2 · Home Recipe" class="w-full rounded-xl bg-black/60 border border-white/10 px-3 py-2 text-sm text-white focus:outline-none focus:border-limebrand" />
+        </div>
+        <div>
+          <div class="flex justify-between text-xs mb-1"><span class="text-zinc-400">Title Y-Position</span><span class="font-mono text-limebrand">${s.customTextPos}%</span></div>
+          <input type="range" min="8" max="45" value="${s.customTextPos}" oninput="updateStyle('customTextPos', parseInt(this.value))" class="w-full" />
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="px-4 py-3 border-b border-white/10 font-bold text-sm">Project files</div>
+    <div class="p-4 space-y-4 overflow-y-auto flex-1">
+      <div class="rounded-xl bg-black/50 border border-white/10 p-3 flex items-center justify-between">
+        <div class="min-w-0">
+          <div class="text-xs font-semibold text-white truncate">${p.name}</div>
+          <div class="text-[11px] font-mono text-zinc-400">${formatTime(state.playback.duration)}</div>
+        </div>
+        <span class="px-2 py-0.5 rounded bg-limebrand/15 text-limebrand text-[10px] font-bold">Active</span>
+      </div>
+      <label class="cursor-pointer block rounded-2xl border border-dashed border-white/20 hover:border-limebrand p-6 text-center transition">
+        <i data-lucide="upload-cloud" class="w-6 h-6 text-limebrand mx-auto mb-2"></i>
+        <div class="text-xs font-semibold text-white">Import video or audio</div>
+        <div class="text-[11px] text-zinc-400 mt-1">MP4, MOV, WebM · Stays on device</div>
+        <input type="file" accept="video/*,audio/*" class="hidden" onchange="handleEditorMediaImport(event)" />
+      </label>
+    </div>
+  `;
+}
+
+function renderLeftPanel() {
+  document.getElementById('editor-left-panel').innerHTML = getLeftPanelHTML();
+}
+
+function getRightPanelHTML() {
+  const p = state.currentProject;
+  const wordCount = p.lines.reduce((a, l) => a + l.words.length, 0);
+  const filteredLines = state.searchQuery
+    ? p.lines.filter(l => l.words.some(w => w.text.toLowerCase().includes(state.searchQuery.toLowerCase())))
+    : p.lines;
+
+  return `
+    <div class="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+      <div>
+        <div class="font-bold text-sm flex items-center gap-2">
+          <span>Captions</span>
+          <span class="text-[11px] font-normal text-zinc-400">${p.lines.length} lines · ${wordCount} words</span>
+        </div>
+      </div>
+      <button onclick="addNewLine()" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-limebrand hover:text-black text-xs font-semibold transition">+ Line</button>
+    </div>
+
+    <div class="px-4 py-2.5 border-b border-white/10 bg-black/30 flex items-center justify-between gap-2 shrink-0">
+      <label class="flex items-center gap-2 cursor-pointer">
+        <input type="checkbox" ${state.singlishEnabled?'checked':''} onchange="state.singlishEnabled=this.checked; showToast(this.checked?'Singlish typing ON':'Singlish typing OFF')" class="accent-limebrand w-3.5 h-3.5" />
+        <span class="text-xs font-medium text-zinc-200">Singlish typing</span>
+      </label>
+      <input type="text" value="${state.searchQuery}" oninput="state.searchQuery=this.value; renderRightPanel()" placeholder="Search..." class="w-28 rounded-lg bg-black/60 border border-white/10 px-2.5 py-1 text-xs text-white focus:outline-none focus:border-limebrand" />
+    </div>
+
+    <div class="flex-1 overflow-y-auto p-3 space-y-2.5">
+      ${filteredLines.map((line, idx) => {
+        const start = line.words[0]?.start ?? 0;
+        const end = line.words[line.words.length - 1]?.end ?? 0;
+        const isSel = state.selectedLineId === line.id;
+        return `
+          <div onclick="selectLine('${line.id}', ${start})" class="rounded-xl p-3 border transition cursor-pointer ${isSel ? 'border-limebrand/60 bg-limebrand/[0.06]' : 'border-white/10 bg-white/[0.02] hover:border-white/20'}">
+            <div class="flex items-center justify-between text-[11px] text-zinc-400 mb-2">
+              <span class="font-mono font-semibold text-zinc-300">${String(idx + 1).padStart(2, '0')} · ${formatTime(start)} → ${formatTime(end)}</span>
+              <div class="flex items-center gap-1">
+                <button onclick="event.stopPropagation(); toggleLineBehind('${line.id}')" title="Text behind person" class="p-1 rounded hover:bg-white/10 ${line.behindPerson ? 'text-limebrand' : 'text-zinc-500'}">
+                  <i data-lucide="user-check" class="w-3.5 h-3.5"></i>
+                </button>
+                <button onclick="event.stopPropagation(); deleteLine('${line.id}')" title="Delete line" class="p-1 rounded hover:bg-red-500/20 text-zinc-500 hover:text-red-400">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              ${line.words.map((w, wIdx) => {
+                const isActiveWord = state.playback.time >= w.start && state.playback.time <= w.end;
+                return `<button onclick="event.stopPropagation(); openWordPopover(event, '${line.id}', ${wIdx})" class="px-2 py-0.5 rounded-md text-sm sinhala-text transition ${isActiveWord ? 'bg-limebrand text-black font-bold' : 'bg-white/5 text-white hover:bg-white/15'}">${w.text}</button>`;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+function renderRightPanel() {
+  document.getElementById('editor-right-panel').innerHTML = getRightPanelHTML();
+}
+
+function getTimelineHTML() {
+  const p = state.currentProject;
+  const pxPerSec = 55 * state.timelineZoom;
+  const totalW = Math.max(700, Math.ceil(state.playback.duration * pxPerSec) + 80);
+  const playheadLeft = state.playback.time * pxPerSec;
+
+  return `
+    <div class="h-10 px-3 border-b border-white/10 flex items-center justify-between gap-2 bg-[#0e0e11] shrink-0 overflow-x-auto no-scrollbar">
+      <div class="flex items-center gap-1">
+        <button onclick="undoEdit()" class="p-1.5 rounded hover:bg-white/10 text-zinc-300" title="Undo"><i data-lucide="undo-2" class="w-3.5 h-3.5"></i></button>
+        <button onclick="redoEdit()" class="p-1.5 rounded hover:bg-white/10 text-zinc-300" title="Redo"><i data-lucide="redo-2" class="w-3.5 h-3.5"></i></button>
+        <div class="w-px h-4 bg-white/10 mx-1"></div>
+        <button onclick="addNewLine()" class="px-2 py-1 rounded bg-white/5 hover:bg-white/10 text-[11px] font-medium">+ Line</button>
+        <button onclick="splitSelectedLine()" class="px-2 py-1 rounded bg-white/5 hover:bg-white/10 text-[11px] font-medium">Split</button>
+        <button onclick="joinNextLine()" class="px-2 py-1 rounded bg-white/5 hover:bg-white/10 text-[11px] font-medium">Join</button>
+        <button onclick="deleteLine(state.selectedLineId)" class="px-2 py-1 rounded bg-white/5 hover:bg-red-500/20 text-[11px] text-red-300">Delete</button>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button onclick="state.snapEnabled=!state.snapEnabled; renderEditorPanels()" class="px-2 py-1 rounded text-[11px] font-semibold ${state.snapEnabled ? 'bg-limebrand/20 text-limebrand' : 'bg-white/5 text-zinc-400'}">Snap</button>
+        <input type="range" min="0.5" max="2.5" step="0.1" value="${state.timelineZoom}" oninput="state.timelineZoom=parseFloat(this.value); renderStudioTimeline()" class="w-20 h-1" />
+      </div>
+    </div>
+
+    <div class="flex-1 overflow-auto relative bg-[#08080a] p-2">
+      <div class="relative" style="width:${totalW}px; min-height: 150px;">
+        <div class="absolute top-0 bottom-0 w-0.5 bg-limebrand z-20 pointer-events-none" style="left:${playheadLeft}px">
+          <div class="w-2.5 h-2.5 -ml-1 rounded-full bg-limebrand"></div>
+        </div>
+        <div class="space-y-1.5 text-[10px] font-mono">
+          <div class="h-6 rounded bg-zinc-900/80 border border-white/5 flex items-center px-2 text-zinc-400">Video · ${p.name}</div>
+          <div class="h-6 rounded bg-emerald-950/30 border border-emerald-500/20 flex items-center px-2 gap-0.5 overflow-hidden">
+            <span class="text-emerald-400 mr-2">Sound</span>
+            ${Array.from({length: 60}).map((_, i) => `<div class="w-1 bg-emerald-400/50 rounded-full" style="height:${25 + ((i * 37) % 65)}%"></div>`).join('')}
+          </div>
+          <div class="h-8 relative bg-zinc-900/50 rounded border border-white/5">
+            ${p.lines.map(l => {
+              const s = l.words[0]?.start ?? 0;
+              const e = l.words[l.words.length - 1]?.end ?? (s + 1);
+              const left = s * pxPerSec;
+              const width = Math.max(36, (e - s) * pxPerSec);
+              return `<button onclick="selectLine('${l.id}', ${s})" style="left:${left}px; width:${width}px" class="absolute top-1 bottom-1 rounded bg-white/10 hover:bg-white/20 border ${state.selectedLineId===l.id?'border-limebrand':'border-white/15'} px-1.5 text-left truncate text-[11px] sinhala-text text-white">${l.words.map(w=>w.text).join(' ')}</button>`;
+            }).join('')}
+          </div>
+          <div class="h-8 relative bg-zinc-900/50 rounded border border-white/5">
+            ${p.lines.flatMap(l => l.words.map((w, wIdx) => {
+              const left = w.start * pxPerSec;
+              const width = Math.max(22, (w.end - w.start) * pxPerSec);
+              const active = state.playback.time >= w.start && state.playback.time <= w.end;
+              return `<button onclick="openWordPopover(event, '${l.id}', ${wIdx})" style="left:${left}px; width:${width}px" class="absolute top-1 bottom-1 rounded px-1 truncate text-[10px] sinhala-text ${active ? 'bg-limebrand text-black font-bold' : 'bg-limebrand/20 text-limebrand border border-limebrand/30'}">${w.text}</button>`;
+            })).join('')}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderStudioTimeline() {
+  const dock = document.getElementById('studio-timeline-dock');
+  if (state.editorMode === 'studio') dock.innerHTML = getTimelineHTML();
+}
+
+function renderMobilePanel() {
+  const el = document.getElementById('mobile-editor-panel');
+  if (!el) return;
+  const tab = state.mobileEditorTab;
+  if (tab === 'looks') {
+    state.activeToolTab = 'looks';
+    el.innerHTML = `<div class="flex flex-col h-full">${getLeftPanelHTML()}</div>`;
+  } else if (tab === 'captions') {
+    el.innerHTML = `<div class="flex flex-col h-full">${getRightPanelHTML()}</div>`;
+  } else if (tab === 'tools') {
+    const toolTabs = [
+      { id: 'typography', label: 'Type' },
+      { id: 'colors', label: 'Colors' },
+      { id: 'position', label: 'Position' },
+      { id: 'fx', label: 'Audio' },
+      { id: 'customtext', label: 'Title' },
+      { id: 'media', label: 'Media' }
+    ];
+    if (state.activeToolTab === 'looks') state.activeToolTab = 'typography';
+    el.innerHTML = `
+      <div class="px-3 py-2 border-b border-white/10 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+        ${toolTabs.map(t => `<button onclick="state.activeToolTab='${t.id}'; renderMobilePanel()" class="px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${state.activeToolTab===t.id?'bg-limebrand text-black':'bg-white/5 text-zinc-300'}">${t.label}</button>`).join('')}
+      </div>
+      <div>${getLeftPanelHTML()}</div>
+    `;
+  } else if (tab === 'timeline') {
+    el.innerHTML = `<div class="flex flex-col h-full">${getTimelineHTML()}</div>`;
+  }
+  if (window.lucide) lucide.createIcons();
+}
+
+function applyLookPreset(lookId, toast = false) {
+  const l = CAPTION_LOOKS.find(x => x.id === lookId);
+  if (!l || !state.currentProject) return;
+  state.currentProject.lookId = l.id;
+  Object.assign(state.currentProject.style, {
+    textColor: l.text,
+    activeColor: l.active,
+    bgColor: l.bg,
+    bgEnabled: l.pill,
+    glowEnabled: true,
+    strokeWidth: l.stroke === 'none' ? 0 : 4,
+  });
+  saveProjects();
+  renderEditorPanels();
+  drawEditorFrame();
+  if (toast) showToast(`Look: ${l.name}`);
+}
+
+function toggleFavoriteLook(id) {
+  if (state.favorites.includes(id)) state.favorites = state.favorites.filter(x => x !== id);
+  else state.favorites.push(id);
+  renderEditorPanels();
+}
+
+function updateStyle(key, val) {
+  state.currentProject.style[key] = val;
+  saveProjects();
+  drawEditorFrame();
+}
+
+function toggleBehindPerson() {
+  state.currentProject.style.behindPerson = !state.currentProject.style.behindPerson;
+  saveProjects();
+  renderEditorPanels();
+  drawEditorFrame();
+}
+
+function addCaptionLayer() {
+  if (state.totalLayers >= 5) { showToast('Maximum 5 caption layers reached', 'error'); return; }
+  state.totalLayers++;
+  state.activeLayer = state.totalLayers;
+  renderEditorPanels();
+  showToast(`Added Caption Layer ${state.totalLayers}`);
+}
+
+function renameCurrentProject(name) {
+  state.currentProject.name = name || 'Untitled';
+  saveProjects();
+}
+
+function resetSampleProject() {
+  state.currentProject.lines = JSON.parse(JSON.stringify(SAMPLE_LINES));
+  recomputeDuration();
+  pushHistory();
+  saveProjects();
+  renderEditorPanels();
+  drawEditorFrame();
+  showToast('Reset to original sample captions');
+}
+
+function handleEditorMediaImport(e) {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  loadVideoUrlIntoEditor(URL.createObjectURL(file));
+  showToast(`Loaded "${file.name}"`);
+}
+
+function selectLine(lineId, startTime) {
+  state.selectedLineId = lineId;
+  seekToTime(startTime + 0.05);
+  renderEditorPanels();
+}
+
+function toggleLineBehind(lineId) {
+  const l = state.currentProject.lines.find(x => x.id === lineId);
+  if (l) { l.behindPerson = !l.behindPerson; saveProjects(); renderEditorPanels(); drawEditorFrame(); }
+}
+
+function deleteLine(lineId) {
+  if (state.currentProject.lines.length <= 1) return;
+  pushHistory();
+  state.currentProject.lines = state.currentProject.lines.filter(l => l.id !== lineId);
+  state.selectedLineId = state.currentProject.lines[0].id;
+  recomputeDuration();
+  saveProjects();
+  renderEditorPanels();
+  drawEditorFrame();
+}
+
+function addNewLine() {
+  pushHistory();
+  const lastEnd = state.currentProject.lines.slice(-1)[0]?.words.slice(-1)[0]?.end ?? 0;
+  const s = Number((lastEnd + 0.2).toFixed(2));
+  const id = 'l_' + Date.now();
+  state.currentProject.lines.push({
+    id,
+    behindPerson: false,
+    muted: false,
+    words: [
+      { text: 'නියමයි', start: s, end: Number((s + 0.6).toFixed(2)) },
+      { text: 'video', start: Number((s + 0.6).toFixed(2)), end: Number((s + 1.2).toFixed(2)) }
+    ]
+  });
+  state.selectedLineId = id;
+  recomputeDuration();
+  saveProjects();
+  renderEditorPanels();
+  drawEditorFrame();
+}
+
+function splitSelectedLine() {
+  const idx = state.currentProject.lines.findIndex(l => l.id === state.selectedLineId);
+  if (idx < 0) return;
+  const line = state.currentProject.lines[idx];
+  if (line.words.length < 2) { showToast('Need at least 2 words to split', 'error'); return; }
+  pushHistory();
+  const mid = Math.ceil(line.words.length / 2);
+  const first = line.words.slice(0, mid);
+  const second = line.words.slice(mid);
+  line.words = first;
+  state.currentProject.lines.splice(idx + 1, 0, {
+    id: 'l_' + Date.now(),
+    behindPerson: line.behindPerson,
+    muted: false,
+    words: second
+  });
+  saveProjects();
+  renderEditorPanels();
+  showToast('Split line into two');
+}
+
+function joinNextLine() {
+  const idx = state.currentProject.lines.findIndex(l => l.id === state.selectedLineId);
+  if (idx < 0 || idx >= state.currentProject.lines.length - 1) return;
+  pushHistory();
+  state.currentProject.lines[idx].words.push(...state.currentProject.lines[idx + 1].words);
+  state.currentProject.lines.splice(idx + 1, 1);
+  saveProjects();
+  renderEditorPanels();
+  showToast('Joined with next line');
+}
+
+function openWordPopover(event, lineId, wordIdx) {
+  const line = state.currentProject.lines.find(l => l.id === lineId);
+  if (!line || !line.words[wordIdx]) return;
+  const word = line.words[wordIdx];
+  state.popover = { open: true, lineId, wordIdx };
+  seekToTime(word.start + 0.02);
+
+  const pop = document.getElementById('word-popover');
+  const input = document.getElementById('word-popover-input');
+  input.value = word.text;
+  onWordPopoverInput(word.text);
+
+  const rect = event.target.getBoundingClientRect();
+  const left = Math.min(window.innerWidth - 300, Math.max(12, rect.left - 40));
+  const top = Math.min(window.innerHeight - 210, Math.max(64, rect.bottom + 8));
+  pop.style.left = left + 'px';
+  pop.style.top = top + 'px';
+  pop.classList.remove('hidden');
+  setTimeout(() => input.focus(), 30);
+}
+
+function closeWordPopover() {
+  state.popover.open = false;
+  document.getElementById('word-popover').classList.add('hidden');
+}
+
+function onWordPopoverInput(val) {
+  const candEl = document.getElementById('word-popover-candidates');
+  if (!state.singlishEnabled) { candEl.innerHTML = ''; return; }
+  const cands = transliterateSinglish(val);
+  candEl.innerHTML = cands.map(c => `
+    <button onclick="commitWordEdit('${c.replace(/'/g, "\\'")}')" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-limebrand hover:text-black text-xs sinhala-text font-semibold transition">${c}</button>
+  `).join('');
+}
+
+function applyWordPopoverFirst() {
+  const val = document.getElementById('word-popover-input').value;
+  const cands = state.singlishEnabled ? transliterateSinglish(val) : [val];
+  commitWordEdit(cands[0] || val);
+}
+
+function commitWordEdit(newText) {
+  const { lineId, wordIdx } = state.popover;
+  const line = state.currentProject.lines.find(l => l.id === lineId);
+  if (line && line.words[wordIdx] && newText.trim()) {
+    pushHistory();
+    line.words[wordIdx].text = newText.trim();
+    saveProjects();
+    renderEditorPanels();
+    drawEditorFrame();
+  }
+  closeWordPopover();
+}
+
+function listenWordAgain() {
+  const { lineId, wordIdx } = state.popover;
+  const line = state.currentProject.lines.find(l => l.id === lineId);
+  const word = line?.words[wordIdx];
+  if (!word) return;
+  playSynthCue('pop');
+  if ('speechSynthesis' in window) {
+    const u = new SpeechSynthesisUtterance(word.text);
+    u.rate = 0.9;
+    window.speechSynthesis.speak(u);
+  }
+}
+
+function setAspectRatio(ar, rerender = true) {
+  state.currentProject.aspectRatio = ar;
+  const canvas = document.getElementById('editor-canvas');
+  if (ar === '9:16') { canvas.width = 540; canvas.height = 960; }
+  else if (ar === '1:1') { canvas.width = 720; canvas.height = 720; }
+  else { canvas.width = 960; canvas.height = 540; }
+
+  ['916', '11', '169'].forEach(k => {
+    const btn = document.getElementById('ar-btn-' + k);
+    if (!btn) return;
+    const match = (k === '916' && ar === '9:16') || (k === '11' && ar === '1:1') || (k === '169' && ar === '16:9');
+    btn.className = match
+      ? 'px-2 py-1.5 rounded-xl text-[11px] font-bold bg-limebrand text-black transition'
+      : 'px-2 py-1.5 rounded-xl text-[11px] font-bold text-zinc-400 hover:text-white transition';
+  });
+  if (rerender) { saveProjects(); drawEditorFrame(); }
+}
+
+function adjustCanvasZoom(delta) {
+  state.playback.zoom = Math.min(1.6, Math.max(0.6, Number((state.playback.zoom + delta).toFixed(2))));
+  document.getElementById('canvas-stage-wrapper').style.transform = `scale(${state.playback.zoom})`;
+}
+function resetCanvasZoom() {
+  state.playback.zoom = 1;
+  document.getElementById('canvas-stage-wrapper').style.transform = 'scale(1)';
+}
+
+function toggleFocusMode() { setFocusMode(!state.focusMode); }
+function setFocusMode(on) {
+  state.focusMode = on;
+  const lp = document.getElementById('editor-left-panel');
+  const rp = document.getElementById('editor-right-panel');
+  const rail = document.getElementById('desktop-tool-rail');
+  if (on) {
+    lp.classList.add('lg:hidden');
+    rp.classList.add('lg:hidden');
+    rail.classList.add('lg:hidden');
+  } else {
+    lp.classList.remove('lg:hidden');
+    rp.classList.remove('lg:hidden');
+    rail.classList.remove('lg:hidden');
+  }
+}
+
+let audioCtx = null;
+function playSynthCue(type) {
+  if (!type || type === 'none' || state.playback.muted) return;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.frequency.value = type === 'pop' ? 520 : type === 'click' ? 880 : 340;
+    gain.gain.setValueAtTime(0.08 * state.playback.volume, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.08);
+    osc.start();
+    osc.stop(audioCtx.currentTime + 0.085);
+  } catch (e) {}
+}
+
+let lastFrameTs = null;
+function togglePlay() {
+  state.playback.playing = !state.playback.playing;
+  const btn = document.getElementById('play-toggle-btn');
+  btn.innerHTML = state.playback.playing
+    ? '<i data-lucide="pause" class="w-4 h-4 fill-current"></i>'
+    : '<i data-lucide="play" class="w-4 h-4 fill-current"></i>';
+  if (window.lucide) lucide.createIcons();
+
+  const vid = document.getElementById('source-video-el');
+  if (state.playback.hasVideoFile) {
+    if (state.playback.playing) { vid.currentTime = state.playback.time; vid.play().catch(()=>{}); }
+    else vid.pause();
+  }
+  if (state.playback.playing) {
+    lastFrameTs = performance.now();
+    requestAnimationFrame(playbackTick);
+  }
+}
+
+function playbackTick(now) {
+  if (!state.playback.playing) return;
+  const dt = (now - (lastFrameTs || now)) / 1000;
+  lastFrameTs = now;
+  state.playback.time += dt;
+  if (state.playback.time >= state.playback.duration) {
+    state.playback.time = 0;
+    const vid = document.getElementById('source-video-el');
+    if (state.playback.hasVideoFile) vid.currentTime = 0;
+  }
+  updateTransportUI();
+  drawEditorFrame();
+  requestAnimationFrame(playbackTick);
+}
+
+function seekToTime(t) {
+  state.playback.time = Math.max(0, Math.min(state.playback.duration, t));
+  const vid = document.getElementById('source-video-el');
+  if (state.playback.hasVideoFile && isFinite(vid.duration)) {
+    vid.currentTime = Math.min(state.playback.time, vid.duration);
+  }
+  updateTransportUI();
+  drawEditorFrame();
+}
+
+function stepWord(dir) {
+  const all = state.currentProject.lines.flatMap(l => l.words);
+  if (!all.length) return;
+  let idx = all.findIndex(w => state.playback.time >= w.start && state.playback.time <= w.end);
+  if (idx < 0) idx = 0;
+  const next = Math.max(0, Math.min(all.length - 1, idx + dir));
+  seekToTime(all[next].start + 0.01);
+}
+
+function toggleMute() {
+  state.playback.muted = !state.playback.muted;
+  const vid = document.getElementById('source-video-el');
+  vid.muted = state.playback.muted;
+  document.getElementById('mute-btn').innerHTML = state.playback.muted
+    ? '<i data-lucide="volume-x" class="w-4 h-4 text-red-400"></i>'
+    : '<i data-lucide="volume-2" class="w-4 h-4"></i>';
+  if (window.lucide) lucide.createIcons();
+}
+
+function setVolume(v) {
+  state.playback.volume = v;
+  document.getElementById('source-video-el').volume = v;
+}
+
+function updateTransportUI() {
+  const cur = document.getElementById('transport-current');
+  const scrub = document.getElementById('transport-scrubber');
+  if (cur) cur.textContent = formatTime(state.playback.time);
+  if (scrub) scrub.value = state.playback.time;
+}
+
+function drawStylizedScene(ctx, w, h, t, drawPersonSilhouette = true) {
+  const grad = ctx.createLinearGradient(0, 0, w, h);
+  grad.addColorStop(0, '#12151f');
+  grad.addColorStop(0.55, '#1a1126');
+  grad.addColorStop(1, '#09090b');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  for (let i = 0; i < 3; i++) {
+    const cx = w * (0.25 + i * 0.25) + Math.sin(t * 0.8 + i) * 30;
+    const cy = h * (0.28 + (i % 2) * 0.2) + Math.cos(t * 0.6 + i) * 25;
+    const rad = ctx.createRadialGradient(cx, cy, 10, cx, cy, w * 0.45);
+    rad.addColorStop(0, i === 1 ? 'rgba(200,245,59,0.16)' : 'rgba(124,58,237,0.18)');
+    rad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = rad;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  if (drawPersonSilhouette) {
+    ctx.save();
+    ctx.fillStyle = '#0f1014';
+    ctx.beginPath();
+    ctx.arc(w * 0.5, h * 0.44, w * 0.13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(w * 0.5, h * 0.78, w * 0.28, w * 0.26, 0, Math.PI, 0, false);
+    ctx.lineTo(w * 0.78, h);
+    ctx.lineTo(w * 0.22, h);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawCaptionLineOnCanvas(ctx, w, h, words, time, style) {
+  if (!words || !words.length) return;
+  ctx.save();
+  const fontSize = Math.round((style.fontSize || 34) * (w / 540));
+  ctx.font = `800 ${fontSize}px "${style.fontFamily || 'Noto Sans Sinhala'}", sans-serif`;
+  ctx.textBaseline = 'middle';
+
+  const spacing = (style.wordSpacing || 10) * (w / 540);
+  const maxLineW = w * 0.84;
+  const rows = [[]];
+  let curW = 0;
+  words.forEach(word => {
+    const ww = ctx.measureText(word.text).width;
+    if (rows[rows.length - 1].length > 0 && curW + ww + spacing > maxLineW) {
+      rows.push([word]);
+      curW = ww;
+    } else {
+      rows[rows.length - 1].push(word);
+      curW += ww + spacing;
+    }
+  });
+
+  const baseY = h * ((style.verticalPos || 74) / 100);
+  const lineH = fontSize * 1.45;
+  const startY = baseY - ((rows.length - 1) * lineH) / 2;
+
+  if (style.tilt) {
+    ctx.translate(w / 2, baseY);
+    ctx.rotate((style.tilt * Math.PI) / 180);
+    ctx.translate(-w / 2, -baseY);
+  }
+
+  rows.forEach((row, rIdx) => {
+    const rowWidth = row.reduce((acc, wd, i) => acc + ctx.measureText(wd.text).width + (i > 0 ? spacing : 0), 0);
+    let x = (w - rowWidth) / 2;
+    const y = startY + rIdx * lineH;
+
+    row.forEach(wd => {
+      const ww = ctx.measureText(wd.text).width;
+      const isActive = style.wordTiming ? (time >= wd.start && time <= wd.end) : true;
+      const scale = isActive && style.anim === 'slam' ? 1.12 : isActive && style.anim === 'pop' ? 1.06 : 1;
+
+      ctx.save();
+      ctx.translate(x + ww / 2, y);
+      ctx.scale(scale, scale);
+
+      if (style.bgEnabled && (isActive || !style.wordTiming)) {
+        const padX = 10 * (w / 540);
+        const padY = 6 * (w / 540);
+        ctx.fillStyle = style.bgColor || '#7c3aed';
+        ctx.beginPath();
+        ctx.roundRect(-ww / 2 - padX, -fontSize / 2 - padY, ww + padX * 2, fontSize + padY * 2, style.bgRadius || 10);
+        ctx.fill();
+      }
+
+      if (style.glowEnabled && isActive) {
+        ctx.shadowColor = style.activeColor || '#c8f53b';
+        ctx.shadowBlur = style.glowIntensity || 18;
+      }
+
+      if (style.strokeWidth > 0 && !style.bgEnabled) {
+        ctx.lineWidth = style.strokeWidth * 2;
+        ctx.strokeStyle = '#000000';
+        ctx.lineJoin = 'round';
+        ctx.strokeText(wd.text, -ww / 2, 0);
+      }
+
+      ctx.fillStyle = isActive ? (style.activeColor || '#c8f53b') : (style.textColor || '#ffffff');
+      ctx.fillText(wd.text, -ww / 2, 0);
+      ctx.restore();
+
+      x += ww + spacing;
+    });
+  });
+
+  ctx.restore();
+}
+
+function drawEditorFrame(bgOverride = null) {
+  const canvas = document.getElementById('editor-canvas');
+  if (!canvas || !state.currentProject) return;
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width;
+  const h = canvas.height;
+  const p = state.currentProject;
+  const t = state.playback.time;
+  const vid = document.getElementById('source-video-el');
+
+  if (bgOverride === 'green') {
+    ctx.fillStyle = '#00b140';
+    ctx.fillRect(0, 0, w, h);
+  } else if (bgOverride === 'blue') {
+    ctx.fillStyle = '#0047bb';
+    ctx.fillRect(0, 0, w, h);
+  } else if (state.playback.hasVideoFile && vid.readyState >= 2) {
+    const vRatio = vid.videoWidth / vid.videoHeight;
+    const cRatio = w / h;
+    let dw = w, dh = h, dx = 0, dy = 0;
+    if (vRatio > cRatio) { dh = h; dw = h * vRatio; dx = (w - dw) / 2; }
+    else { dw = w; dh = w / vRatio; dy = (h - dh) / 2; }
+    ctx.drawImage(vid, dx, dy, dw, dh);
+  } else {
+    drawStylizedScene(ctx, w, h, t, false);
+  }
+
+  const activeLine = p.lines.find(l => {
+    const s = l.words[0]?.start ?? 0;
+    const e = l.words[l.words.length - 1]?.end ?? 0;
+    return t >= s && t <= e + 0.15;
+  });
+
+  const look = CAPTION_LOOKS.find(x => x.id === p.lookId) || CAPTION_LOOKS[0];
+  const renderStyle = { ...p.style, tilt: look.tilt, anim: look.anim };
+
+  if (activeLine && (p.style.behindPerson || activeLine.behindPerson) && !bgOverride && !state.playback.hasVideoFile) {
+    drawCaptionLineOnCanvas(ctx, w, h, activeLine.words, t, renderStyle);
+    ctx.save();
+    ctx.fillStyle = '#13141a';
+    ctx.beginPath();
+    ctx.arc(w * 0.5, h * 0.44, w * 0.13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(w * 0.5, h * 0.78, w * 0.28, w * 0.26, 0, Math.PI, 0, false);
+    ctx.lineTo(w * 0.78, h);
+    ctx.lineTo(w * 0.22, h);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  } else {
+    if (!bgOverride && !state.playback.hasVideoFile) drawStylizedScene(ctx, w, h, t, true);
+    if (activeLine) drawCaptionLineOnCanvas(ctx, w, h, activeLine.words, t, renderStyle);
+  }
+
+  if (p.style.customText) {
+    ctx.save();
+    ctx.font = `700 ${Math.round(22 * (w / 540))}px Inter, "Noto Sans Sinhala", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.shadowColor = 'rgba(0,0,0,0.8)';
+    ctx.shadowBlur = 10;
+    ctx.fillText(p.style.customText, w / 2, h * ((p.style.customTextPos || 14) / 100));
+    ctx.restore();
+  }
+}
+
+let exportTab = 'video';
+let exportBg = 'video';
+let exportQuality = '1080p';
+let exportOffset = 0;
+
+function openExportModal() { renderExportModal(); }
+
+function renderExportModal() {
+  openModal(`
+    <div class="flex items-center justify-between mb-4">
+      <h2 class="text-xl font-bold">Export</h2>
+      <button onclick="closeModal()" class="p-1.5 rounded-lg hover:bg-white/10 text-zinc-400 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+    </div>
+
+    <div class="flex p-1 rounded-full bg-black/60 border border-white/10 mb-5">
+      <button onclick="exportTab='video'; renderExportModal()" class="flex-1 py-2 rounded-full text-xs font-bold transition ${exportTab==='video'?'bg-limebrand text-black':'text-zinc-400 hover:text-white'}">Video with captions</button>
+      <button onclick="exportTab='subtitles'; renderExportModal()" class="flex-1 py-2 rounded-full text-xs font-bold transition ${exportTab==='subtitles'?'bg-limebrand text-black':'text-zinc-400 hover:text-white'}">Subtitle files</button>
+    </div>
+
+    ${exportTab === 'video' ? `
+      <div class="space-y-4">
+        <div>
+          <label class="block text-xs text-zinc-400 mb-2">Quality</label>
+          <div class="grid grid-cols-4 gap-2">
+            ${['720p', '1080p', '2K', '4K'].map(q => `
+              <button onclick="exportQuality='${q}'; renderExportModal()" class="py-2 rounded-xl text-xs font-bold border transition ${exportQuality===q?'border-limebrand bg-limebrand/15 text-limebrand':'border-white/10 bg-white/5 text-zinc-300'}">${q}</button>
+            `).join('')}
+          </div>
+        </div>
+        <div>
+          <label class="block text-xs text-zinc-400 mb-2">Behind the captions</label>
+          <div class="grid grid-cols-3 gap-2">
+            ${[{id:'video',label:'Your video'},{id:'green',label:'Green screen'},{id:'blue',label:'Blue screen'}].map(b => `
+              <button onclick="exportBg='${b.id}'; renderExportModal()" class="py-2 rounded-xl text-xs font-semibold border transition ${exportBg===b.id?'border-limebrand bg-limebrand/15 text-limebrand':'border-white/10 bg-white/5 text-zinc-300'}">${b.label}</button>
+            `).join('')}
+          </div>
+        </div>
+        <div id="export-progress-box" class="hidden rounded-xl bg-black/50 p-3 border border-white/10">
+          <div class="flex justify-between text-xs mb-1.5"><span class="text-zinc-300">Rendering captioned video...</span><span id="export-pct" class="font-mono text-limebrand">0%</span></div>
+          <div class="w-full h-2 rounded-full bg-zinc-800 overflow-hidden"><div id="export-bar" class="h-full bg-limebrand transition-all" style="width:0%"></div></div>
+        </div>
+        <button onclick="startVideoExport()" class="w-full py-3 rounded-full bg-limebrand text-black font-bold text-sm hover:brightness-105 transition">Download Video (${exportQuality})</button>
+      </div>
+    ` : `
+      <div class="space-y-4">
+        <div>
+          <div class="flex justify-between text-xs mb-1.5"><span class="text-zinc-400">Shift all captions</span><span class="font-mono text-limebrand">${exportOffset >= 0 ? '+' : ''}${exportOffset.toFixed(2)} s</span></div>
+          <input type="range" min="-2" max="2" step="0.05" value="${exportOffset}" oninput="exportOffset=parseFloat(this.value); renderExportModal()" class="w-full" />
+        </div>
+        <div class="space-y-2.5">
+          <button onclick="downloadSubtitles('srt')" class="w-full p-3.5 rounded-2xl glass-light hover:border-limebrand/50 text-left flex items-center justify-between transition">
+            <div><div class="text-sm font-bold text-white">SRT · Unicode Sinhala</div><div class="text-xs text-zinc-400">For CapCut, Premiere, YouTube, Reels</div></div>
+            <i data-lucide="download" class="w-4 h-4 text-limebrand"></i>
+          </button>
+          <button onclick="downloadSubtitles('fm')" class="w-full p-3.5 rounded-2xl glass-light hover:border-limebrand/50 text-left flex items-center justify-between transition">
+            <div><div class="text-sm font-bold text-white">FM-Abhaya SRT</div><div class="text-xs text-zinc-400">For CapCut setups using legacy Sinhala fonts</div></div>
+            <i data-lucide="download" class="w-4 h-4 text-limebrand"></i>
+          </button>
+          <button onclick="downloadSubtitles('txt')" class="w-full p-3.5 rounded-2xl glass-light hover:border-limebrand/50 text-left flex items-center justify-between transition">
+            <div><div class="text-sm font-bold text-white">Plain text (.txt)</div><div class="text-xs text-zinc-400">Words only, one line per caption</div></div>
+            <i data-lucide="download" class="w-4 h-4 text-limebrand"></i>
+          </button>
+        </div>
+      </div>
+    `}
+  `);
+}
+
+function downloadSubtitles(format) {
+  const lines = state.currentProject.lines;
+  let content = '';
+  let ext = 'srt';
+  if (format === 'txt') {
+    ext = 'txt';
+    content = lines.map(l => l.words.map(w => w.text).join(' ')).join('\n');
+  } else {
+    content = lines.map((l, i) => {
+      const s = formatSRTTime((l.words[0]?.start ?? 0) + exportOffset);
+      const e = formatSRTTime((l.words[l.words.length - 1]?.end ?? 0) + exportOffset);
+      const txt = l.words.map(w => w.text).join(' ');
+      return `${i + 1}\n${s} --> ${e}\n${format === 'fm' ? toFMAbhaya(txt) : txt}\n`;
+    }).join('\n');
+  }
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${state.currentProject.name.replace(/\s+/g, '_')}.${ext}`;
+  a.click();
+  showToast(`Downloaded ${a.download}`);
+}
+
+function startVideoExport() {
+  const canvas = document.getElementById('editor-canvas');
+  if (!canvas || typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+    showToast('Browser video recording not supported here — exporting SRT instead', 'error');
+    downloadSubtitles('srt');
+    return;
+  }
+  const box = document.getElementById('export-progress-box');
+  box.classList.remove('hidden');
+  const stream = canvas.captureStream(30);
+  const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+  const chunks = [];
+  recorder.ondataavailable = e => { if (e.data.size > 0) chunks.push(e.data); };
+  recorder.onstop = () => {
+    const blob = new Blob(chunks, { type: 'video/webm' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${state.currentProject.name.replace(/\s+/g, '_')}_${exportQuality}.webm`;
+    a.click();
+    closeModal();
+    showToast(`Exported ${a.download}`);
+  };
+  recorder.start();
+  const totalMs = Math.min(4000, Math.max(1800, state.playback.duration * 150));
+  const startTs = performance.now();
+  function step(now) {
+    const prog = Math.min(1, (now - startTs) / totalMs);
+    state.playback.time = prog * state.playback.duration;
+    drawEditorFrame(exportBg === 'video' ? null : exportBg);
+    const pct = Math.round(prog * 100);
+    const pctEl = document.getElementById('export-pct');
+    const barEl = document.getElementById('export-bar');
+    if (pctEl) pctEl.textContent = pct + '%';
+    if (barEl) barEl.style.width = pct + '%';
+    if (prog < 1) requestAnimationFrame(step);
+    else recorder.stop();
+  }
+  requestAnimationFrame(step);
+}
+
+function openAuthModal() {
+  openModal(`
+    <div class="flex items-center justify-between mb-4">
+      <h2 class="text-xl font-bold">Sign in & Gemini Key</h2>
+      <button onclick="closeModal()" class="p-1.5 rounded-lg hover:bg-white/10 text-zinc-400 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+    </div>
+    <p class="text-sm text-zinc-400 mb-4">Your projects and optional Gemini API key stay locally on your device.</p>
+    <div class="space-y-4">
+      <div>
+        <label class="block text-xs text-zinc-400 mb-1.5">Optional Gemini API Key (for AI audio transcription)</label>
+        <input id="gemini-key-input" type="password" value="${state.geminiKey}" placeholder="AIza..." class="w-full rounded-xl bg-black/60 border border-white/10 px-3 py-2.5 text-sm text-white focus:outline-none focus:border-limebrand" />
+      </div>
+      <button onclick="saveGeminiKey()" class="w-full py-2.5 rounded-full bg-limebrand text-black font-bold text-sm">Save key locally</button>
+    </div>
+  `);
+}
+
+function saveGeminiKey() {
+  const val = document.getElementById('gemini-key-input').value.trim();
+  state.geminiKey = val;
+  try { localStorage.setItem('capify_gemini_key', val); } catch (e) {}
+  closeModal();
+  showToast(val ? 'Gemini API key saved locally' : 'Cleared Gemini API key');
+}
+
+function openHelpModal() {
+  openModal(`
+    <div class="flex items-center justify-between mb-4">
+      <h2 class="text-xl font-bold">Editor Shortcuts & Tips</h2>
+      <button onclick="closeModal()" class="p-1.5 rounded-lg hover:bg-white/10 text-zinc-400 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+    </div>
+    <ul class="space-y-2.5 text-sm text-zinc-300">
+      <li><strong class="text-limebrand">Tap any word</strong> in the Captions panel or Timeline to edit it with live Singlish-to-Sinhala suggestions.</li>
+      <li><strong class="text-limebrand">Quick vs Studio:</strong> Use Quick for 1-minute styling; switch to Studio for multi-track timeline, Split, Join, Undo/Redo, and Layering.</li>
+      <li><strong class="text-limebrand">Mobile Support:</strong> Use the bottom dock to switch between Looks, Captions, Tools, and Timeline.</li>
+    </ul>
+  `);
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  loadPersistedState();
+  renderHeroWidgets();
+  renderMarquee();
+  renderFAQ();
+  startHeroLoop();
+  if (window.lucide) lucide.createIcons();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+{
+  "name": "Capify — Real-Time Sinhala Transcription & Caption Studio",
+  "description": "Real-time Sinhala and English audio transcription and word-timed caption editor for desktop and mobile browsers.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
