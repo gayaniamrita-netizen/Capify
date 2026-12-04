@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, Loader2, X } from 'lucide-react';
+import { AlertCircle, KeyRound, Loader2, X } from 'lucide-react';
+import { buildProviderRequestHeaders, getProviderMeta } from '../utils/aiProviderConfig';
 import { safeParseJsonResponse } from '../utils/api';
 import { extractCompactWavFromFile } from '../utils/audioResample';
 import { isPlayableMediaFile, transcriptTextToLines } from '../utils/captions';
-import type { CaptionLine, LanguageMode } from '../types/capify';
+import type { AiProviderSettings, CaptionLine, LanguageMode } from '../types/capify';
 
 interface TranscribeModalProps {
   file: File;
+  aiSettings: AiProviderSettings;
+  onOpenAiSettings: () => void;
   onComplete: (lines: CaptionLine[], title: string, videoUrl?: string) => void;
   onClose: () => void;
 }
@@ -18,12 +21,15 @@ interface TranscribeAudioApiResponse {
 
 export const TranscribeModal: React.FC<TranscribeModalProps> = ({
   file,
+  aiSettings,
+  onOpenAiSettings,
   onComplete,
   onClose,
 }) => {
   const [status, setStatus] = useState<'reading' | 'transcribing' | 'error'>('reading');
   const [languageMode, setLanguageMode] = useState<LanguageMode>('mixed');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const providerMeta = getProviderMeta(aiSettings.provider);
 
   const runTranscription = async (selectedMode: LanguageMode) => {
     setErrorMsg(null);
@@ -81,6 +87,7 @@ export const TranscribeModal: React.FC<TranscribeModalProps> = ({
           'x-mime-type': payloadMime,
           'x-duration-sec': String(durationSec || 0),
           'x-language-mode': selectedMode,
+          ...buildProviderRequestHeaders(aiSettings),
         },
         body: payloadBuffer,
       });
@@ -140,7 +147,17 @@ export const TranscribeModal: React.FC<TranscribeModalProps> = ({
           </button>
         </div>
 
-        <p className="text-xs text-zinc-400 truncate">File: {file.name}</p>
+        <div className="flex items-center justify-between text-xs text-zinc-400 gap-2">
+          <span className="truncate">File: {file.name}</span>
+          <button
+            type="button"
+            onClick={onOpenAiSettings}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-[#c8f53b] font-semibold shrink-0"
+          >
+            <KeyRound className="w-3 h-3" />
+            <span>{providerMeta.shortLabel}</span>
+          </button>
+        </div>
 
         {status !== 'error' ? (
           <div className="py-6 flex flex-col items-center gap-3 text-center">
@@ -148,7 +165,7 @@ export const TranscribeModal: React.FC<TranscribeModalProps> = ({
             <p className="text-sm font-medium text-white">
               {status === 'reading'
                 ? 'Preparing audio...'
-                : 'Transcribing Sinhala & English words with Gemini...'}
+                : `Transcribing Sinhala & English words with ${providerMeta.shortLabel}...`}
             </p>
             <p className="text-xs text-zinc-400">
               Every word will be timed automatically to your audio.
@@ -161,13 +178,20 @@ export const TranscribeModal: React.FC<TranscribeModalProps> = ({
               <span>{errorMsg}</span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => runTranscription(languageMode)}
                 className="flex-1 py-2.5 rounded-xl bg-[#c8f53b] text-black font-bold text-xs"
               >
                 Retry transcription
+              </button>
+              <button
+                type="button"
+                onClick={onOpenAiSettings}
+                className="px-3 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-[#c8f53b] font-semibold text-xs"
+              >
+                Switch AI key
               </button>
               <button
                 type="button"

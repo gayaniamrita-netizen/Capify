@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Copy,
   Download,
+  KeyRound,
   Mic,
   MicOff,
   Square,
@@ -11,11 +12,13 @@ import {
   Upload,
   Wand2,
 } from 'lucide-react';
+import { buildProviderRequestHeaders, getProviderMeta } from '../utils/aiProviderConfig';
 import { safeParseJsonResponse } from '../utils/api';
 import { computeRmsLevel, downsampleTo16kPCM, int16ToBase64 } from '../utils/audioResample';
 import { segmentsToCaptionLines } from '../utils/captions';
 import { buildSubtitleFile, formatTime, transliterateSinglish } from '../utils/sinhala';
 import type {
+  AiProviderSettings,
   CaptionLine,
   LanguageMode,
   LiveEngine,
@@ -23,6 +26,8 @@ import type {
 } from '../types/capify';
 
 interface LiveTranscribeViewProps {
+  aiSettings: AiProviderSettings;
+  onOpenAiSettings: () => void;
   onSendToEditor: (lines: CaptionLine[], title: string) => void;
   onUploadMedia: (file: File) => void;
   onToast: (msg: string, type?: 'info' | 'error') => void;
@@ -51,10 +56,13 @@ interface SpeechRecognitionEventLike {
 }
 
 export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
+  aiSettings,
+  onOpenAiSettings,
   onSendToEditor,
   onUploadMedia,
   onToast,
 }) => {
+  const providerMeta = getProviderMeta(aiSettings.provider);
   const [engine, setEngine] = useState<LiveEngine>('gemini-live');
   const [languageMode, setLanguageMode] = useState<LanguageMode>('mixed');
   const [isRecording, setIsRecording] = useState(false);
@@ -83,6 +91,8 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
   const chunkTimerRef = useRef<number | null>(null);
   const languageModeRef = useRef(languageMode);
   languageModeRef.current = languageMode;
+  const aiSettingsRef = useRef(aiSettings);
+  aiSettingsRef.current = aiSettings;
 
   useEffect(() => {
     return () => {
@@ -238,6 +248,16 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
     const ws = new WebSocket(`${protocol}//${window.location.host}/ws/live-transcribe`);
     wsRef.current = ws;
 
+    ws.onopen = () => {
+      const cfg = aiSettingsRef.current;
+      ws.send(
+        JSON.stringify({
+          type: 'init',
+          apiKey: cfg.provider === 'gemini' ? cfg.apiKey.trim() : '',
+        })
+      );
+    };
+
     ws.onmessage = (event) => {
       try {
         const msg = JSON.parse(event.data);
@@ -315,6 +335,7 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
               'Content-Type': 'application/octet-stream',
               'x-mime-type': mime.split(';')[0],
               'x-language-mode': languageModeRef.current,
+              ...buildProviderRequestHeaders(aiSettingsRef.current),
             },
             body: buf,
           });
@@ -430,7 +451,12 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
       }, 100);
 
       if (engine === 'gemini-live') {
-        await startGeminiLive(stream);
+        if (!providerMeta.supportsLiveWs) {
+          setEngine('gemini-chunk');
+          await startGeminiChunked(stream);
+        } else {
+          await startGeminiLive(stream);
+        }
       } else if (engine === 'gemini-chunk') {
         await startGeminiChunked(stream);
       } else {
@@ -529,6 +555,22 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
 
       {/* Controls Bar */}
       <section className="glass rounded-3xl p-4 sm:p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+          <div className="text-xs text-zinc-300 flex items-center gap-2">
+            <KeyRound className="w-3.5 h-3.5 text-[#c8f53b]" />
+            <span>
+              Active AI: <strong className="text-white">{providerMeta.name}</strong> ({aiSettings.model})
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenAiSettings}
+            className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-[#c8f53b] transition"
+          >
+            Switch AI / Put API key
+          </button>
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* Engine Selector */}
           <div>
@@ -544,9 +586,14 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
                 <button
                   key={opt.id}
                   type="button"
-                  disabled={isRecording}
+                  disabled={isRecording || (opt.id === 'gemini-live' && !providerMeta.supportsLiveWs)}
+                  title={
+                    opt.id === 'gemini-live' && !providerMeta.supportsLiveWs
+                      ? 'Use Precision 3s with OpenAI, Groq, ElevenLabs, or Custom AI'
+                      : undefined
+                  }
                   onClick={() => setEngine(opt.id as LiveEngine)}
-                  className={`py-2 px-2 rounded-lg text-xs font-semibold transition whitespace-nowrap disabled:opacity-60 ${
+                  className={`py-2 px-2 rounded-lg text-xs font-semibold transition whitespace-nowrap disabled:opacity-45 ${
                     engine === opt.id
                       ? 'bg-[#c8f53b] text-black'
                       : 'text-zinc-300 hover:text-white'

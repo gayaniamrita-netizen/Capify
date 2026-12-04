@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Navbar } from './components/Navbar';
 import { HomeView } from './components/HomeView';
 import { LiveTranscribeView } from './components/LiveTranscribeView';
@@ -8,8 +8,33 @@ import { LeaderboardView } from './components/LeaderboardView';
 import { ScriptView } from './components/ScriptView';
 import { EditorShell } from './components/EditorShell';
 import { TranscribeModal } from './components/TranscribeModal';
+import { AccountAndAiModal } from './components/AccountAndAiModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { CAPTION_LOOKS, createDefaultProject } from './constants/looks';
-import type { AppView, CaptionLine, EditorMode, Project } from './types/capify';
+import {
+  clearSavedAiKeyFromDevice,
+  getProviderMeta,
+  loadSavedAiSettings,
+  saveAiSettingsToDevice,
+} from './utils/aiProviderConfig';
+import {
+  deleteProjectFromCloud,
+  ensureUserAccountDocs,
+  saveProjectToCloud,
+  saveUserProviderPreference,
+  signInWithGmail,
+  signOutGmail,
+  subscribeAuthState,
+  subscribeUserCloudProjects,
+} from './firebase';
+import type {
+  AiProviderSettings,
+  AppView,
+  CapifyUser,
+  CaptionLine,
+  EditorMode,
+  Project,
+} from './types/capify';
 
 interface ToastItem {
   id: number;
@@ -19,7 +44,7 @@ interface ToastItem {
 
 const STORAGE_KEY = 'capify_projects_v2';
 
-export default function App() {
+function CapifyAppContent() {
   const [projects, setProjects] = useState<Project[]>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -46,6 +71,20 @@ export default function App() {
     useState<File | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
+  const [user, setUser] = useState<CapifyUser | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [aiSettings, setAiSettings] = useState<AiProviderSettings>(() =>
+    loadSavedAiSettings()
+  );
+  const [accountModalSection, setAccountModalSection] = useState<
+    'account' | 'ai' | null
+  >(null);
+
+  const userRef = useRef<CapifyUser | null>(null);
+  userRef.current = user;
+  const aiSettingsRef = useRef<AiProviderSettings>(aiSettings);
+  aiSettingsRef.current = aiSettings;
+
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(projects));
@@ -62,6 +101,115 @@ export default function App() {
     }, 3000);
   };
 
+  useEffect(() => {
+    let unsubCloud: (() => void) | null = null;
+    const unsubAuth = subscribeAuthState((fbUser) => {
+      setUser(fbUser);
+      if (unsubCloud) {
+        unsubCloud();
+        unsubCloud = null;
+      }
+      if (!fbUser) return;
+
+      void (async () => {
+        try {
+          const prefs = await ensureUserAccountDocs(
+            fbUser,
+            aiSettingsRef.current.provider,
+            aiSettingsRef.current.model
+          );
+          if (
+            prefs?.preferredProvider &&
+            aiSettingsRef.current.provider === 'capify-gemini' &&
+            prefs.preferredProvider !== 'capify-gemini'
+          ) {
+            const meta = getProviderMeta(prefs.preferredProvider);
+            const nextSettings: AiProviderSettings = {
+              ...aiSettingsRef.current,
+              provider: meta.id,
+              model: prefs.preferredModel || meta.defaultModel,
+            };
+            setAiSettings(nextSettings);
+            saveAiSettingsToDevice(nextSettings);
+          }
+
+          unsubCloud = subscribeUserCloudProjects(
+            fbUser.uid,
+            (cloudProjects) => {
+              if (cloudProjects.length > 0) {
+                setProjects((prev) => {
+                  const map = new Map<string, Project>();
+                  cloudProjects.forEach((p) => map.set(p.id, p));
+                  prev.forEach((p) => {
+                    if (!map.has(p.id)) map.set(p.id, p);
+                  });
+                  return Array.from(map.values()).sort((a, b) =>
+                    b.updatedAt.localeCompare(a.updatedAt)
+                  );
+                });
+              }
+            },
+            (err) => {
+              showToast(`Cloud sync error: ${err.message.slice(0, 90)}`, 'error');
+            }
+          );
+        } catch (err) {
+          showToast(
+            err instanceof Error ? err.message.slice(0, 100) : 'Account sync failed',
+            'error'
+          );
+        }
+      })();
+    });
+
+    return () => {
+      unsubAuth();
+      unsubCloud?.();
+    };
+  }, []);
+
+  const handleSignInGmail = async () => {
+    setAuthBusy(true);
+    try {
+      const signedIn = await signInWithGmail();
+      showToast(`Signed in as ${signedIn.email}`);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gmail sign-in cancelled or failed',
+        'error'
+      );
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setAuthBusy(true);
+    try {
+      await signOutGmail();
+      showToast('Signed out of Gmail account');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Sign-out failed', 'error');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSaveAiSettings = (next: AiProviderSettings) => {
+    setAiSettings(next);
+    saveAiSettingsToDevice(next);
+    if (userRef.current) {
+      void saveUserProviderPreference(userRef.current.uid, next.provider, next.model).catch(
+        () => {}
+      );
+    }
+  };
+
+  const handleClearSavedKey = () => {
+    clearSavedAiKeyFromDevice();
+    setAiSettings((prev) => ({ ...prev, apiKey: '' }));
+  };
+
   const currentProject =
     projects.find((p) => p.id === currentProjectId) || projects[0];
 
@@ -73,6 +221,9 @@ export default function App() {
         ? prev.map((p) => (p.id === stamped.id ? stamped : p))
         : [stamped, ...prev];
     });
+    if (userRef.current) {
+      void saveProjectToCloud(userRef.current.uid, stamped).catch(() => {});
+    }
   };
 
   const handleOpenSample = (mode: EditorMode = 'quick', lookId?: string) => {
@@ -113,6 +264,9 @@ export default function App() {
   ) => {
     const proj = createDefaultProject(title, lines.length ? lines : undefined);
     setProjects((prev) => [proj, ...prev]);
+    if (userRef.current) {
+      void saveProjectToCloud(userRef.current.uid, proj).catch(() => {});
+    }
     setCurrentProjectId(proj.id);
     setPendingVideoUrl(videoUrl || null);
     setEditorMode('quick');
@@ -134,6 +288,9 @@ export default function App() {
     if (currentProjectId === id) {
       setCurrentProjectId(remaining[0].id);
     }
+    if (userRef.current) {
+      void deleteProjectFromCloud(userRef.current.uid, id).catch(() => {});
+    }
     showToast('Project deleted');
   };
 
@@ -145,6 +302,8 @@ export default function App() {
         ?.scrollIntoView({ behavior: 'smooth' });
     }, 60);
   };
+
+  const activeAiMeta = getProviderMeta(aiSettings.provider);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -172,6 +331,7 @@ export default function App() {
           project={currentProject}
           initialMode={editorMode}
           initialVideoUrl={pendingVideoUrl}
+          aiSettings={aiSettings}
           onUpdateProject={handleUpdateProject}
           onExit={() => setView('home')}
           onOpenLive={() => setView('live')}
@@ -181,12 +341,15 @@ export default function App() {
         <>
           <Navbar
             currentView={view}
+            user={user}
+            aiProviderLabel={activeAiMeta.shortLabel}
             onNavigate={(v) => {
               setView(v);
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             onScrollHowItWorks={handleScrollHowItWorks}
             onOpenEditor={() => handleOpenSample('quick')}
+            onOpenAccountModal={(sec) => setAccountModalSection(sec)}
           />
 
           {view === 'home' && (
@@ -202,6 +365,8 @@ export default function App() {
 
           {view === 'live' && (
             <LiveTranscribeView
+              aiSettings={aiSettings}
+              onOpenAiSettings={() => setAccountModalSection('ai')}
               onSendToEditor={(lines, title) => handleCreateFromLines(lines, title)}
               onUploadMedia={(file) => setPendingFileToTranscribe(file)}
               onToast={showToast}
@@ -215,6 +380,7 @@ export default function App() {
           {view === 'projects' && (
             <ProjectsView
               projects={projects}
+              user={user}
               onOpenProject={(id) => {
                 setCurrentProjectId(id);
                 setPendingVideoUrl(null);
@@ -224,6 +390,7 @@ export default function App() {
               onDeleteProject={handleDeleteProject}
               onNavigate={setView}
               onUploadMedia={(file) => setPendingFileToTranscribe(file)}
+              onOpenGmailSignIn={() => setAccountModalSection('account')}
             />
           )}
 
@@ -271,10 +438,10 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setView('script')}
+                  onClick={() => setAccountModalSection('ai')}
                   className="hover:text-white transition"
                 >
-                  Script
+                  AI Providers
                 </button>
                 <span>© 2026 Capify</span>
               </div>
@@ -286,6 +453,8 @@ export default function App() {
       {pendingFileToTranscribe && (
         <TranscribeModal
           file={pendingFileToTranscribe}
+          aiSettings={aiSettings}
+          onOpenAiSettings={() => setAccountModalSection('ai')}
           onComplete={(lines, title, videoUrl) => {
             setPendingFileToTranscribe(null);
             handleCreateFromLines(lines, title, videoUrl);
@@ -293,6 +462,29 @@ export default function App() {
           onClose={() => setPendingFileToTranscribe(null)}
         />
       )}
+
+      {accountModalSection && (
+        <AccountAndAiModal
+          user={user}
+          authBusy={authBusy}
+          aiSettings={aiSettings}
+          initialSection={accountModalSection}
+          onSignInGmail={handleSignInGmail}
+          onSignOut={handleSignOut}
+          onSaveAiSettings={handleSaveAiSettings}
+          onClearSavedKey={handleClearSavedKey}
+          onClose={() => setAccountModalSection(null)}
+          onToast={showToast}
+        />
+      )}
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <CapifyAppContent />
+    </ErrorBoundary>
   );
 }

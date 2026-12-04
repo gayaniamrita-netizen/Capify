@@ -1,19 +1,25 @@
 import React, { useState } from 'react';
-import { Menu, X } from 'lucide-react';
-import type { AppView } from '../types/capify';
+import { Cloud, KeyRound, Menu, User, X } from 'lucide-react';
+import type { AppView, CapifyUser } from '../types/capify';
 
 interface NavbarProps {
   currentView: AppView;
+  user: CapifyUser | null;
+  aiProviderLabel: string;
   onNavigate: (view: AppView) => void;
   onScrollHowItWorks: () => void;
   onOpenEditor: () => void;
+  onOpenAccountModal: (section: 'account' | 'ai') => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
   currentView,
+  user,
+  aiProviderLabel,
   onNavigate,
   onScrollHowItWorks,
   onOpenEditor,
+  onOpenAccountModal,
 }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -32,7 +38,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-[#080808]/90 backdrop-blur-lg">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
         {/* Zone 1: Brand Wordmark */}
         <button
           type="button"
@@ -63,7 +69,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         {/* Zone 2: Concise single-line nav links */}
         <nav
           aria-label="Primary navigation"
-          className="hidden lg:flex items-center gap-6 text-sm text-zinc-300"
+          className="hidden lg:flex items-center gap-5 text-sm text-zinc-300"
         >
           {navItems.map((item) => {
             const active = currentView === item.id;
@@ -94,15 +100,49 @@ export const Navbar: React.FC<NavbarProps> = ({
           </button>
         </nav>
 
-        {/* Zone 3: Primary CTA + Mobile Menu Button */}
+        {/* Zone 3: AI Providers + Gmail Account + Primary CTA */}
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
+            onClick={() => onOpenAccountModal('ai')}
+            title="Choose AI provider & API key"
+            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-zinc-200 transition whitespace-nowrap"
+          >
+            <KeyRound className="w-3.5 h-3.5 text-[#c8f53b]" />
+            <span>{aiProviderLabel}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenAccountModal('account')}
+            data-testid="navbar-account-btn"
+            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-zinc-200 transition whitespace-nowrap max-w-[160px]"
+          >
+            {user?.photoURL ? (
+              <img
+                src={user.photoURL}
+                alt={user.displayName}
+                referrerPolicy="no-referrer"
+                className="w-4 h-4 rounded-full object-cover shrink-0"
+              />
+            ) : user ? (
+              <Cloud className="w-3.5 h-3.5 text-[#c8f53b] shrink-0" />
+            ) : (
+              <User className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+            )}
+            <span className="truncate">
+              {user ? user.displayName.split(' ')[0] : 'Gmail Sign in'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenEditor}
-            className="px-4 py-2 rounded-lg bg-[#c8f53b] text-black font-semibold text-sm hover:brightness-105 transition whitespace-nowrap shrink-0"
+            className="px-3.5 sm:px-4 py-2 rounded-lg bg-[#c8f53b] text-black font-semibold text-sm hover:brightness-105 transition whitespace-nowrap shrink-0"
           >
             Open editor
           </button>
+
           <button
             type="button"
             onClick={() => setMobileOpen((prev) => !prev)}
@@ -142,6 +182,30 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             How it works
           </button>
+          <div className="border-t border-white/10 my-1 pt-2 flex flex-col gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                onOpenAccountModal('account');
+              }}
+              className="text-left px-3 py-2.5 rounded-lg text-sm font-medium text-white bg-white/5 hover:bg-white/10 flex items-center gap-2 min-h-[44px]"
+            >
+              <Cloud className="w-4 h-4 text-[#c8f53b]" />
+              <span>{user ? `Gmail: ${user.email}` : 'Sign in / Create account with Gmail'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                onOpenAccountModal('ai');
+              }}
+              className="text-left px-3 py-2.5 rounded-lg text-sm font-medium text-white bg-white/5 hover:bg-white/10 flex items-center gap-2 min-h-[44px]"
+            >
+              <KeyRound className="w-4 h-4 text-[#c8f53b]" />
+              <span>AI Providers &amp; Keys ({aiProviderLabel})</span>
+            </button>
+          </div>
         </div>
       )}
     </header>

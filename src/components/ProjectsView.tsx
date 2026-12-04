@@ -1,29 +1,35 @@
 import React from 'react';
-import { Trash2 } from 'lucide-react';
-import type { AppView, Project } from '../types/capify';
+import { Cloud, Trash2 } from 'lucide-react';
+import type { AppView, CapifyUser, Project } from '../types/capify';
 
 interface ProjectsViewProps {
   projects: Project[];
+  user: CapifyUser | null;
   onOpenProject: (id: string) => void;
   onDeleteProject: (id: string) => void;
   onNavigate: (view: AppView) => void;
   onUploadMedia: (file: File) => void;
+  onOpenGmailSignIn: () => void;
 }
 
 export const ProjectsView: React.FC<ProjectsViewProps> = ({
   projects,
+  user,
   onOpenProject,
   onDeleteProject,
   onNavigate,
   onUploadMedia,
+  onOpenGmailSignIn,
 }) => {
   return (
     <main className="flex-1 max-w-6xl mx-auto w-full px-4 sm:px-6 py-10">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
         <div>
           <h1 className="text-3xl font-bold">Your Projects</h1>
           <p className="text-zinc-400 text-sm mt-1">
-            Saved locally in your browser on this device.
+            {user
+              ? `Synced to Gmail (${user.email}) across desktop & mobile.`
+              : 'Saved locally in your browser. Sign in with Gmail to sync across devices.'}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -56,6 +62,24 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           </label>
         </div>
       </div>
+
+      {!user && (
+        <div className="glass rounded-2xl p-4 mb-6 border border-[#c8f53b]/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 text-xs sm:text-sm text-zinc-200">
+            <Cloud className="w-5 h-5 text-[#c8f53b] shrink-0" />
+            <span>
+              Create a free account with your Gmail address to back up your Sinhala caption projects automatically.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenGmailSignIn}
+            className="self-start sm:self-auto px-4 py-2 rounded-full bg-white text-black font-bold text-xs hover:bg-zinc-200 transition whitespace-nowrap"
+          >
+            Continue with Gmail
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
         {projects.map((p) => {

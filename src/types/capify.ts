@@ -97,3 +97,28 @@ export interface TranscriptSegment {
   isFinal: boolean;
   engine: LiveEngine;
 }
+
+export type AiProviderId =
+  | 'capify-gemini'
+  | 'gemini'
+  | 'openai'
+  | 'groq'
+  | 'elevenlabs'
+  | 'custom';
+
+export interface AiProviderSettings {
+  provider: AiProviderId;
+  apiKey: string;
+  model: string;
+  customBaseUrl: string;
+  rememberKeyOnDevice: boolean;
+}
+
+export interface CapifyUser {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL: string;
+  emailVerified: boolean;
+}
+

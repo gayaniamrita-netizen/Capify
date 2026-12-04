@@ -1,0 +1,166 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Public-safe user account preferences stored under the authenticated owner UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name from Google/Gmail profile.",
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional profile avatar URL.",
+          "maxLength": 512
+        },
+        "preferredProvider": {
+          "type": "string",
+          "description": "Selected AI provider identifier.",
+          "enum": ["capify-gemini", "gemini", "openai", "groq", "elevenlabs", "custom"]
+        },
+        "preferredModel": {
+          "type": "string",
+          "description": "Selected AI model identifier for Sinhala transcription.",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was updated."
+        }
+      },
+      "required": ["uid", "displayName", "preferredProvider", "createdAt", "updatedAt"]
+    },
+    "UserPrivateAccount": {
+      "title": "User Private Account",
+      "description": "Isolated PII record containing the verified Gmail address.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google/Gmail email address.",
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "CaptionProject": {
+      "title": "Caption Project",
+      "description": "User-owned Sinhala & English caption project with style, timed lines, and layers.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Project document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the project owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Project title.",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "lookId": {
+          "type": "string",
+          "description": "Active caption look preset ID.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "aspectRatio": {
+          "type": "string",
+          "description": "Canvas aspect ratio.",
+          "enum": ["9:16", "1:1", "16:9"]
+        },
+        "style": {
+          "type": "object",
+          "description": "Caption visual and audio styling map."
+        },
+        "lines": {
+          "type": "array",
+          "description": "Timed caption lines array (bounded to <= 400 lines)."
+        },
+        "layers": {
+          "type": "array",
+          "description": "Caption layers array (bounded to <= 6 layers)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the project was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the project was last saved."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "lookId",
+        "aspectRatio",
+        "style",
+        "lines",
+        "layers",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only non-PII user profile and AI provider preference."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateAccount" },
+      "description": "Owner-only isolated PII document holding verified Gmail address."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/CaptionProject" },
+      "description": "Owner-only Sinhala caption projects synced across desktop and mobile."
+    }
+  }
+}

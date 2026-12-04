@@ -43,6 +43,7 @@ import {
   nudgeWordTiming,
   splitLineAtWord,
 } from '../utils/captions';
+import { buildProviderRequestHeaders } from '../utils/aiProviderConfig';
 import { safeParseJsonResponse } from '../utils/api';
 import { drawEditorFrame } from '../utils/canvasRenderer';
 import { formatTime } from '../utils/sinhala';
@@ -54,6 +55,7 @@ import {
 import { ExportModal } from './ExportModal';
 import { WordPopover } from './WordPopover';
 import type {
+  AiProviderSettings,
   AspectRatio,
   CaptionLine,
   EditorMode,
@@ -67,6 +69,7 @@ interface EditorShellProps {
   project: Project;
   initialMode: EditorMode;
   initialVideoUrl?: string | null;
+  aiSettings: AiProviderSettings;
   onUpdateProject: (updated: Project) => void;
   onExit: () => void;
   onOpenLive: () => void;
@@ -105,6 +108,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   project,
   initialMode,
   initialVideoUrl = null,
+  aiSettings,
   onUpdateProject,
   onExit,
   onOpenLive,
@@ -389,7 +393,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       const lineTexts = project.lines.map((l) => l.words.map((w) => w.text).join(' '));
       const resp = await fetch('/api/translate-captions', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...buildProviderRequestHeaders(aiSettings),
+        },
         body: JSON.stringify({ lines: lineTexts, targetLanguage: 'en' }),
       });
       const data = await safeParseJsonResponse<{ translations?: string[] }>(resp);
