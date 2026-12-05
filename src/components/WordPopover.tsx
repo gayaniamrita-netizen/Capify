@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Volume2, X } from 'lucide-react';
+import { Star, Volume2, X } from 'lucide-react';
 import { transliterateSinglish } from '../utils/sinhala';
 import { speakWord } from '../utils/soundEngine';
 import type { CaptionWord } from '../types/capify';
@@ -10,6 +10,7 @@ interface WordPopoverProps {
   singlishEnabled: boolean;
   onSave: (newText: string) => void;
   onNudgeTime: (deltaStart: number, deltaEnd: number) => void;
+  onToggleBigWord?: () => void;
   onClose: () => void;
 }
 
@@ -19,6 +20,7 @@ export const WordPopover: React.FC<WordPopoverProps> = ({
   singlishEnabled,
   onSave,
   onNudgeTime,
+  onToggleBigWord,
   onClose,
 }) => {
   const [value, setValue] = useState(word.text);
@@ -107,15 +109,31 @@ export const WordPopover: React.FC<WordPopoverProps> = ({
         </div>
       </div>
 
-      <div className="border-t border-white/10 mt-2.5 pt-2.5 flex items-center justify-between">
-        <button
-          type="button"
-          onClick={() => speakWord(value || word.text)}
-          className="text-xs text-zinc-300 hover:text-[#c8f53b] flex items-center gap-1.5"
-        >
-          <Volume2 className="w-3.5 h-3.5" />
-          <span>Listen</span>
-        </button>
+      <div className="border-t border-white/10 mt-2.5 pt-2.5 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => speakWord(value || word.text)}
+            className="text-xs text-zinc-300 hover:text-[#c8f53b] flex items-center gap-1"
+          >
+            <Volume2 className="w-3.5 h-3.5" />
+            <span>Listen</span>
+          </button>
+          {onToggleBigWord && (
+            <button
+              type="button"
+              onClick={onToggleBigWord}
+              className={`px-2 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 border transition ${
+                word.isBigWord
+                  ? 'bg-[#c8f53b]/20 border-[#c8f53b] text-[#c8f53b]'
+                  : 'bg-white/5 border-white/10 text-zinc-300 hover:text-white'
+              }`}
+            >
+              <Star className="w-3 h-3" />
+              <span>Big word</span>
+            </button>
+          )}
+        </div>
         <button
           type="button"
           onClick={() => {

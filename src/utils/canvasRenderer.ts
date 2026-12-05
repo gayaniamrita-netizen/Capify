@@ -1,11 +1,99 @@
-import { CAPTION_LOOKS } from '../constants/looks';
+import { CAPTION_LOOKS, DEFAULT_STYLE } from '../constants/looks';
 import { canDrawVideoFrame } from './captions';
+import {
+  chunkLineWordsForMotion,
+  computeVideoEffectTransform,
+  resolveBigWordIndex,
+  resolveEffectiveStyle,
+} from './studioEffects';
 import type { HeroLookPreset, HeroPreviewState } from './heroPreviewTimeline';
-import type { CaptionWord, Project, ProjectStyle } from '../types/capify';
+import type {
+  BigWordColorMode,
+  CaptionLine,
+  CaptionWord,
+  Project,
+  ProjectStyle,
+  TextColorMode,
+} from '../types/capify';
 
 export interface RenderCaptionStyle extends ProjectStyle {
   tilt?: number;
   anim?: 'pop' | 'glow' | 'slide' | 'rise' | 'slam';
+}
+
+const SINHALA_CHAR_RE = /[\u0D80-\u0DFF]/;
+
+function buildFillPaint(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  height: number,
+  mode: TextColorMode | BigWordColorMode,
+  solidColor: string,
+  topColor = '#fff7d6',
+  bottomColor = '#a1a1aa'
+): string | CanvasGradient {
+  if (mode === 'gold') {
+    const g = ctx.createLinearGradient(x, y - height / 2, x, y + height / 2);
+    g.addColorStop(0, '#fef9c3');
+    g.addColorStop(0.42, '#facc15');
+    g.addColorStop(0.75, '#ca8a04');
+    g.addColorStop(1, '#fef08a');
+    return g;
+  }
+  if (mode === 'silver') {
+    const g = ctx.createLinearGradient(x, y - height / 2, x, y + height / 2);
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(0.45, '#cbd5e1');
+    g.addColorStop(0.78, '#64748b');
+    g.addColorStop(1, '#f1f5f9');
+    return g;
+  }
+  if (mode === 'chrome') {
+    const g = ctx.createLinearGradient(x, y - height / 2, x, y + height / 2);
+    g.addColorStop(0, '#f8fafc');
+    g.addColorStop(0.35, '#93c5fd');
+    g.addColorStop(0.55, '#1e293b');
+    g.addColorStop(0.78, '#e2e8f0');
+    g.addColorStop(1, '#94a3b8');
+    return g;
+  }
+  if (mode === 'gradient') {
+    const g = ctx.createLinearGradient(x, y - height / 2, x, y + height / 2);
+    g.addColorStop(0, topColor);
+    g.addColorStop(1, bottomColor);
+    return g;
+  }
+  return solidColor;
+}
+
+function resolveWordFont(
+  wordText: string,
+  style: ProjectStyle,
+  scaledSize: number
+): string {
+  const weightNum =
+    style.fontWeight === 'heavy' ? 900 : style.fontWeight === 'medium' ? 600 : 800;
+  const family = SINHALA_CHAR_RE.test(wordText)
+    ? style.fontFamily || 'Noto Sans Sinhala'
+    : style.latinFontFamily || style.fontFamily || 'Montserrat';
+  return `${weightNum} ${scaledSize}px "${family}", "Noto Sans Sinhala", sans-serif`;
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  if (!hex.startsWith('#')) return hex;
+  const clean = hex.slice(1);
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean.padEnd(6, '0').slice(0, 6);
+  const r = parseInt(full.slice(0, 2), 16) || 0;
+  const g = parseInt(full.slice(2, 4), 16) || 0;
+  const b = parseInt(full.slice(4, 6), 16) || 0;
+  return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha))})`;
 }
 
 export function drawStylizedScene(
@@ -58,102 +146,309 @@ export function drawCaptionLineOnCanvas(
   words: CaptionWord[],
   time: number,
   style: RenderCaptionStyle,
-  overrideVerticalPos?: number
+  overrideVerticalPos?: number,
+  options?: {
+    line?: CaptionLine;
+    lineIdx?: number;
+    project?: Project;
+  }
 ) {
   if (!words || !words.length) return;
   ctx.save();
-  const fontSize = Math.round((style.fontSize || 34) * (w / 540));
-  ctx.font = `800 ${fontSize}px "${style.fontFamily || 'Noto Sans Sinhala'}", sans-serif`;
-  ctx.textBaseline = 'middle';
 
-  const spacing = (style.wordSpacing || 10) * (w / 540);
-  const maxLineW = w * 0.84;
-  const rows: CaptionWord[][] = [[]];
-  let curW = 0;
+  const mergedStyle: ProjectStyle = { ...DEFAULT_STYLE, ...style };
+  const opacityFrac = Math.max(0.05, Math.min(1, (mergedStyle.opacity ?? 100) / 100));
+  ctx.globalAlpha = opacityFrac;
 
-  for (const word of words) {
-    const ww = ctx.measureText(word.text).width;
-    if (rows[rows.length - 1].length > 0 && curW + ww + spacing > maxLineW) {
-      rows.push([word]);
-      curW = ww;
-    } else {
-      rows[rows.length - 1].push(word);
-      curW += ww + spacing;
-    }
+  const visibleWords = chunkLineWordsForMotion(
+    words,
+    time,
+    mergedStyle.wordsAppear || 'whole'
+  );
+  if (!visibleWords.length) {
+    ctx.restore();
+    return;
   }
 
-  const vPos = overrideVerticalPos ?? style.verticalPos ?? 74;
-  const baseY = h * (vPos / 100);
-  const lineH = fontSize * 1.45;
+  const bigWordIdxInFull = options?.line
+    ? resolveBigWordIndex(
+        options.line,
+        options.lineIdx ?? 0,
+        mergedStyle.bigWordFrequency || 'some'
+      )
+    : -1;
+
+  const lineStart = words[0]?.start ?? time;
+  const lineElapsed = Math.max(0, time - lineStart);
+  const comesIn = mergedStyle.comesIn || 'fade';
+
+  let lineAlphaMul = 1;
+  let lineOffsetY = 0;
+  let lineScaleMul = 1;
+  if (comesIn === 'fade') {
+    lineAlphaMul = Math.min(1, 0.72 + (lineElapsed / 0.12) * 0.28);
+  } else if (comesIn === 'rise' || comesIn === 'slide-up') {
+    const p = Math.min(1, lineElapsed / 0.16);
+    lineOffsetY = (1 - p) * (comesIn === 'slide-up' ? 22 : 12);
+    lineAlphaMul = Math.max(0.75, p);
+  } else if (comesIn === 'slide-down') {
+    const p = Math.min(1, lineElapsed / 0.16);
+    lineOffsetY = -(1 - p) * 20;
+    lineAlphaMul = Math.max(0.75, p);
+  } else if (comesIn === 'zoom' || comesIn === 'slam') {
+    const p = Math.min(1, lineElapsed / 0.16);
+    lineScaleMul = comesIn === 'slam' ? 1.2 - 0.2 * p : 0.8 + 0.2 * p;
+  } else if (comesIn === 'bounce' || comesIn === 'pop') {
+    const p = Math.min(1, lineElapsed / 0.2);
+    lineScaleMul = p < 0.6 ? 0.85 + 0.25 * (p / 0.6) : 1.1 - 0.1 * ((p - 0.6) / 0.4);
+  }
+  ctx.globalAlpha = opacityFrac * Math.max(0.75, lineAlphaMul);
+
+  const sizeMultiplier = (mergedStyle.fontSizePercent ?? 100) / 100;
+  const baseFontSize = Math.round(
+    (mergedStyle.fontSize || 34) * sizeMultiplier * (w / 540)
+  );
+  ctx.textBaseline = 'middle';
+
+  const ctxAny = ctx as CanvasRenderingContext2D & { letterSpacing?: string };
+  if ('letterSpacing' in ctxAny && typeof mergedStyle.letterSpacing === 'number') {
+    ctxAny.letterSpacing = `${mergedStyle.letterSpacing}px`;
+  }
+
+  const spacing = (mergedStyle.wordSpacing || 10) * (w / 540);
+  const maxLineW = w * 0.84;
+
+  const measureWord = (wd: CaptionWord, idxInFull: number, wordStyle: ProjectStyle) => {
+    const isBig = idxInFull === bigWordIdxInFull;
+    const wdScale = isBig ? 1.32 : 1;
+    const sz = Math.round(
+      ((wordStyle.fontSize || mergedStyle.fontSize || 34) *
+        ((wordStyle.fontSizePercent ?? 100) / 100) *
+        (w / 540)) *
+        wdScale
+    );
+    ctx.font = resolveWordFont(wd.text, wordStyle, sz);
+    return { width: ctx.measureText(wd.text).width, fontSize: sz, isBig };
+  };
+
+  interface MeasuredWord {
+    word: CaptionWord;
+    idxInFull: number;
+    width: number;
+    fontSize: number;
+    isBig: boolean;
+    wordStyle: ProjectStyle;
+  }
+
+  const rows: MeasuredWord[][] = [[]];
+  let curW = 0;
+
+  visibleWords.forEach((wd) => {
+    const idxInFull = words.indexOf(wd);
+    const wordStyle =
+      options?.project && options?.line
+        ? resolveEffectiveStyle(options.project, options.line.id, idxInFull)
+        : mergedStyle;
+    const m = measureWord(wd, idxInFull, wordStyle);
+    const entry: MeasuredWord = {
+      word: wd,
+      idxInFull,
+      width: m.width,
+      fontSize: m.fontSize,
+      isBig: m.isBig,
+      wordStyle,
+    };
+    if (rows[rows.length - 1].length > 0 && curW + m.width + spacing > maxLineW) {
+      rows.push([entry]);
+      curW = m.width;
+    } else {
+      rows[rows.length - 1].push(entry);
+      curW += m.width + spacing;
+    }
+  });
+
+  const vPos = overrideVerticalPos ?? mergedStyle.verticalPos ?? 70;
+  const hPos = mergedStyle.horizontalPos ?? 50;
+  const centerX = w * (hPos / 100);
+  const baseY = h * (vPos / 100) + lineOffsetY;
+  const lineH = baseFontSize * (mergedStyle.lineHeight || 1.35);
   const startY = baseY - ((rows.length - 1) * lineH) / 2;
 
-  if (style.tilt) {
-    ctx.translate(w / 2, baseY);
-    ctx.rotate((style.tilt * Math.PI) / 180);
-    ctx.translate(-w / 2, -baseY);
+  const totalTilt = (style.tilt || 0) + (mergedStyle.rotateDeg || 0);
+  if (totalTilt || lineScaleMul !== 1) {
+    ctx.translate(centerX, baseY);
+    if (totalTilt) ctx.rotate((totalTilt * Math.PI) / 180);
+    if (lineScaleMul !== 1) ctx.scale(lineScaleMul, lineScaleMul);
+    ctx.translate(-centerX, -baseY);
   }
 
   rows.forEach((row, rIdx) => {
     const rowWidth = row.reduce(
-      (acc, wd, i) => acc + ctx.measureText(wd.text).width + (i > 0 ? spacing : 0),
+      (acc, item, i) => acc + item.width + (i > 0 ? spacing : 0),
       0
     );
-    let x = (w - rowWidth) / 2;
+    const minX = w * 0.06;
+    const maxX = w * 0.94 - rowWidth;
+    let x = Math.max(minX, Math.min(maxX, centerX - rowWidth / 2));
     const y = startY + rIdx * lineH;
 
-    row.forEach((wd) => {
-      const ww = ctx.measureText(wd.text).width;
-      const isActive = style.wordTiming
+    row.forEach((item) => {
+      const { word: wd, width: ww, fontSize: fSize, isBig, wordStyle } = item;
+      const isActive = wordStyle.wordTiming
         ? time >= wd.start && time <= wd.end
         : true;
+      const wordProgress =
+        isActive && wd.end > wd.start
+          ? Math.max(0, Math.min(1, (time - wd.start) / (wd.end - wd.start)))
+          : 0;
+
+      let wordOffsetY = 0;
+      if (isActive && comesIn === 'word-rise') {
+        wordOffsetY = (1 - Math.min(1, wordProgress * 3)) * 10;
+      }
+
       const scale =
         isActive && style.anim === 'slam'
           ? 1.12
           : isActive && style.anim === 'pop'
             ? 1.06
-            : 1;
+            : isActive && comesIn === 'pop'
+              ? 1.07
+              : 1;
 
       ctx.save();
-      ctx.translate(x + ww / 2, y);
+      ctx.font = resolveWordFont(wd.text, wordStyle, fSize);
+      ctx.translate(x + ww / 2, y + wordOffsetY);
       ctx.scale(scale, scale);
 
-      if (style.bgEnabled && (isActive || !style.wordTiming)) {
+      const hlMode = wordStyle.highlightMode || 'fill';
+      const showPill =
+        (wordStyle.bgEnabled && (isActive || !wordStyle.wordTiming)) ||
+        (hlMode === 'fill' && isActive && wordStyle.bgEnabled);
+
+      if (showPill) {
         const padX = 10 * (w / 540);
         const padY = 6 * (w / 540);
-        ctx.fillStyle = style.bgColor || '#7c3aed';
+        ctx.fillStyle = wordStyle.bgColor || '#7c3aed';
         ctx.beginPath();
         ctx.roundRect(
           -ww / 2 - padX,
-          -fontSize / 2 - padY,
+          -fSize / 2 - padY,
           ww + padX * 2,
-          fontSize + padY * 2,
-          style.bgRadius || 10
+          fSize + padY * 2,
+          wordStyle.bgRadius || 10
+        );
+        ctx.fill();
+      } else if (isActive && hlMode === 'fill' && !wordStyle.bgEnabled) {
+        const padX = 8 * (w / 540);
+        const padY = 4 * (w / 540);
+        ctx.fillStyle = hexToRgba(wordStyle.activeColor || '#c8f53b', 0.24);
+        ctx.beginPath();
+        ctx.roundRect(
+          -ww / 2 - padX,
+          -fSize / 2 - padY,
+          ww + padX * 2,
+          fSize + padY * 2,
+          wordStyle.bgRadius || 8
         );
         ctx.fill();
       }
 
-      if (style.glowEnabled && isActive) {
-        ctx.shadowColor = style.activeColor || '#c8f53b';
-        ctx.shadowBlur = style.glowIntensity || 18;
+      // Shadow setup
+      const shadowMode = wordStyle.shadowMode ?? 'drop';
+      const shadowAlpha = (wordStyle.shadowOpacity ?? 88) / 100;
+      const shadowBlurPx = ((wordStyle.shadowSoftness ?? 100) / 100) * 18;
+      if (shadowMode === 'drop') {
+        ctx.shadowColor = hexToRgba(wordStyle.shadowColor || '#000000', shadowAlpha);
+        ctx.shadowBlur = Math.max(2, shadowBlurPx * 0.65);
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 3 * (w / 540);
+      } else if (shadowMode === 'glow' || (wordStyle.glowEnabled && isActive && hlMode === 'glow')) {
+        ctx.shadowColor =
+          hlMode === 'glow' && isActive
+            ? wordStyle.activeColor || '#c8f53b'
+            : hexToRgba(wordStyle.shadowColor || wordStyle.activeColor || '#c8f53b', shadowAlpha);
+        ctx.shadowBlur = Math.max(8, shadowBlurPx);
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 0;
+      } else if (shadowMode === '3d') {
+        ctx.fillStyle = hexToRgba(wordStyle.shadowColor || '#000000', shadowAlpha);
+        ctx.fillText(wd.text, -ww / 2 + 3, 4);
       }
 
-      if (style.strokeWidth > 0 && !style.bgEnabled) {
-        ctx.lineWidth = style.strokeWidth * 2;
-        ctx.strokeStyle = '#000000';
+      // Outline stroke
+      if ((wordStyle.strokeWidth ?? 0) > 0 && !showPill) {
+        ctx.lineWidth = wordStyle.strokeWidth * 1.9;
+        ctx.strokeStyle = wordStyle.outlineColor || '#000000';
         ctx.lineJoin = 'round';
         ctx.strokeText(wd.text, -ww / 2, 0);
       }
 
-      ctx.fillStyle = isActive
-        ? style.activeColor || '#c8f53b'
-        : style.textColor || '#ffffff';
-      ctx.fillText(wd.text, -ww / 2, 0);
-      ctx.restore();
+      // Text or Big-word colour fill
+      let fillStyle: string | CanvasGradient;
+      if (isActive && hlMode !== 'none' && (hlMode === 'colour' || hlMode === 'fill' || hlMode === 'glow')) {
+        fillStyle = isBig
+          ? buildFillPaint(
+              ctx,
+              0,
+              0,
+              fSize,
+              wordStyle.bigWordColorMode || 'colour',
+              wordStyle.bigWordColor || wordStyle.activeColor,
+              '#fef9c3',
+              wordStyle.bigWordColor || '#38bdf8'
+            )
+          : wordStyle.activeColor || '#c8f53b';
+      } else if (isBig) {
+        fillStyle = buildFillPaint(
+          ctx,
+          0,
+          0,
+          fSize,
+          wordStyle.bigWordColorMode || 'colour',
+          wordStyle.bigWordColor || '#99f6e4',
+          '#fef9c3',
+          wordStyle.bigWordColor || '#38bdf8'
+        );
+      } else {
+        fillStyle = buildFillPaint(
+          ctx,
+          0,
+          0,
+          fSize,
+          wordStyle.textColorMode || 'solid',
+          wordStyle.textColor || '#ffffff',
+          wordStyle.textGradientTop || '#fff7d6',
+          wordStyle.textGradientBottom || '#a1a1aa'
+        );
+      }
 
+      ctx.fillStyle = fillStyle;
+      ctx.fillText(wd.text, -ww / 2, 0);
+
+      // Underline or Fill-up progressive sweep
+      if (isActive && hlMode === 'underline') {
+        ctx.shadowBlur = 6;
+        ctx.fillStyle = wordStyle.activeColor || '#c8f53b';
+        ctx.fillRect(-ww / 2, fSize / 2 + 2, ww, Math.max(3, fSize * 0.09));
+      } else if (isActive && hlMode === 'fill-up') {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(-ww / 2, -fSize, ww * Math.max(0.15, wordProgress), fSize * 2);
+        ctx.clip();
+        ctx.fillStyle = wordStyle.activeColor || '#c8f53b';
+        ctx.fillText(wd.text, -ww / 2, 0);
+        ctx.restore();
+      }
+
+      ctx.restore();
       x += ww + spacing;
     });
   });
 
+  if ('letterSpacing' in ctxAny) {
+    ctxAny.letterSpacing = '0px';
+  }
   ctx.restore();
 }
 
@@ -171,9 +466,11 @@ export function drawEditorFrame(
 
   const w = canvas.width;
   const h = canvas.height;
+  const videoVisible = project.trackPrefs?.videoVisible !== false;
 
   const hasVisualVideo = Boolean(
-    videoEl &&
+    videoVisible &&
+      videoEl &&
       canDrawVideoFrame(
         hasVideoFile,
         videoEl.readyState,
@@ -182,11 +479,30 @@ export function drawEditorFrame(
       )
   );
 
+  // Effects move the picture; captions stay put!
+  const fxTransform = computeVideoEffectTransform(project.videoEffects, time);
+
+  ctx.save();
+  if (fxTransform.scale !== 1 || fxTransform.translateXFrac !== 0 || fxTransform.translateYFrac !== 0) {
+    ctx.translate(
+      w / 2 + fxTransform.translateXFrac * w,
+      h / 2 + fxTransform.translateYFrac * h
+    );
+    ctx.scale(fxTransform.scale, fxTransform.scale);
+    ctx.translate(-w / 2, -h / 2);
+  }
+  if (fxTransform.blurPx > 0 && 'filter' in ctx) {
+    ctx.filter = `blur(${fxTransform.blurPx.toFixed(1)}px)`;
+  }
+
   if (bgOverride === 'green') {
     ctx.fillStyle = '#00b140';
     ctx.fillRect(0, 0, w, h);
   } else if (bgOverride === 'blue') {
     ctx.fillStyle = '#0047bb';
+    ctx.fillRect(0, 0, w, h);
+  } else if (!videoVisible) {
+    ctx.fillStyle = '#060608';
     ctx.fillRect(0, 0, w, h);
   } else if (hasVisualVideo && videoEl) {
     const vRatio = videoEl.videoWidth / videoEl.videoHeight;
@@ -211,28 +527,61 @@ export function drawEditorFrame(
     drawStylizedScene(ctx, w, h, time, false);
   }
 
-  const activePrimaryLine = project.lines.find((l) => {
+  if ('filter' in ctx) {
+    ctx.filter = 'none';
+  }
+  ctx.restore();
+
+  // Picture-only glitch slices & flash/black transitions (behind captions!)
+  if (fxTransform.glitchOffsetPx !== 0) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(34,211,238,0.18)';
+    ctx.fillRect(fxTransform.glitchOffsetPx, h * 0.28, w, 14);
+    ctx.fillStyle = 'rgba(244,63,94,0.18)';
+    ctx.fillRect(-fxTransform.glitchOffsetPx, h * 0.56, w, 10);
+    ctx.restore();
+  }
+  if (fxTransform.flashAlpha > 0) {
+    ctx.save();
+    ctx.fillStyle = `rgba(255,255,255,${fxTransform.flashAlpha.toFixed(3)})`;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+  if (fxTransform.blackAlpha > 0) {
+    ctx.save();
+    ctx.fillStyle = `rgba(0,0,0,${fxTransform.blackAlpha.toFixed(3)})`;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+  }
+
+  const activeLineIdx = project.lines.findIndex((l) => {
     const s = l.words[0]?.start ?? 0;
     const e = l.words[l.words.length - 1]?.end ?? 0;
     return time >= s && time <= e + 0.15;
   });
+  const activePrimaryLine = activeLineIdx >= 0 ? project.lines[activeLineIdx] : undefined;
 
   const look = CAPTION_LOOKS.find((x) => x.id === project.lookId) || CAPTION_LOOKS[0];
+  const resolvedBaseStyle = resolveEffectiveStyle(project, activePrimaryLine?.id);
   const renderStyle: RenderCaptionStyle = {
-    ...project.style,
+    ...resolvedBaseStyle,
     tilt: look.tilt,
     anim: look.anim,
   };
 
   const behindActive =
     activePrimaryLine &&
-    (project.style.behindPerson || activePrimaryLine.behindPerson) &&
+    (resolvedBaseStyle.behindPerson || activePrimaryLine.behindPerson) &&
     !bgOverride &&
     !hasVisualVideo &&
     !(sampleBgImage && sampleBgImage.complete && sampleBgImage.naturalWidth > 0);
 
   if (behindActive && activePrimaryLine) {
-    drawCaptionLineOnCanvas(ctx, w, h, activePrimaryLine.words, time, renderStyle);
+    drawCaptionLineOnCanvas(ctx, w, h, activePrimaryLine.words, time, renderStyle, undefined, {
+      line: activePrimaryLine,
+      lineIdx: activeLineIdx,
+      project,
+    });
     ctx.save();
     ctx.fillStyle = '#13141a';
     ctx.beginPath();
@@ -247,6 +596,7 @@ export function drawEditorFrame(
     ctx.restore();
   } else {
     if (
+      videoVisible &&
       !bgOverride &&
       !hasVisualVideo &&
       !(sampleBgImage && sampleBgImage.complete && sampleBgImage.naturalWidth > 0)
@@ -254,7 +604,11 @@ export function drawEditorFrame(
       drawStylizedScene(ctx, w, h, time, true);
     }
     if (activePrimaryLine) {
-      drawCaptionLineOnCanvas(ctx, w, h, activePrimaryLine.words, time, renderStyle);
+      drawCaptionLineOnCanvas(ctx, w, h, activePrimaryLine.words, time, renderStyle, undefined, {
+        line: activePrimaryLine,
+        lineIdx: activeLineIdx,
+        project,
+      });
     }
   }
 
@@ -361,190 +715,6 @@ export function drawHeroCookingScene(
   ctx.fillStyle = wallGrad;
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle tile backsplash & upper cabinet depth
-  ctx.fillStyle = 'rgba(18, 17, 15, 0.58)';
-  ctx.fillRect(0, 0, w * 0.27, h * 0.43);
-  ctx.fillRect(w * 0.74, 0, w * 0.26, h * 0.4);
-  ctx.strokeStyle = 'rgba(255, 224, 178, 0.045)';
-  ctx.lineWidth = 1;
-  for (let row = 1; row <= 5; row++) {
-    const gy = h * (0.12 + row * 0.075);
-    ctx.beginPath();
-    ctx.moveTo(0, gy);
-    ctx.lineTo(w, gy);
-    ctx.stroke();
-  }
-
-  // Kitchen utensil rail & hanging copper/dark pans behind cook
-  ctx.strokeStyle = 'rgba(212, 185, 148, 0.22)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(w * 0.08, h * 0.25);
-  ctx.lineTo(w * 0.34, h * 0.25);
-  ctx.stroke();
-  [0.14, 0.22, 0.29].forEach((rx, idx) => {
-    ctx.fillStyle = 'rgba(24, 24, 27, 0.75)';
-    ctx.fillRect(w * rx - 1.5, h * 0.25, 3, h * (0.06 + idx * 0.012));
-    ctx.beginPath();
-    ctx.arc(w * rx, h * (0.33 + idx * 0.014), idx === 1 ? 10 : 7, 0, Math.PI * 2);
-    ctx.fill();
-  });
-
-  // Soft warm overhead pendant lamp & counter key light
-  const swayX = Math.sin(t * 0.55) * 5;
-  const lampGlow = ctx.createRadialGradient(
-    w * 0.54 + swayX,
-    h * 0.14,
-    8,
-    w * 0.54 + swayX,
-    h * 0.22,
-    w * 0.72
-  );
-  lampGlow.addColorStop(0, 'rgba(255, 222, 160, 0.38)');
-  lampGlow.addColorStop(0.42, 'rgba(234, 179, 98, 0.16)');
-  lampGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = lampGlow;
-  ctx.fillRect(0, 0, w, h * 0.65);
-
-  // Subtle ambient bokeh lights on right shelf
-  [
-    { bx: w * 0.84, by: h * 0.24, br: 12 },
-    { bx: w * 0.9, by: h * 0.29, br: 8 },
-  ].forEach((b) => {
-    const bg = ctx.createRadialGradient(b.bx, b.by, 1, b.bx, b.by, b.br);
-    bg.addColorStop(0, 'rgba(255, 214, 140, 0.35)');
-    bg.addColorStop(1, 'rgba(255, 214, 140, 0)');
-    ctx.fillStyle = bg;
-    ctx.beginPath();
-    ctx.arc(b.bx, b.by, b.br, 0, Math.PI * 2);
-    ctx.fill();
-  });
-
-  // Gentle breathing & natural prep motion for the cook
-  const breathY = Math.sin(t * 1.9) * 2.2;
-  const handShift = Math.sin(t * 3.1) * 6;
-  const cx = w * 0.56;
-
-  // Sculpted shoulder hair wave & crown
-  ctx.fillStyle = '#171210';
-  ctx.beginPath();
-  ctx.ellipse(cx, h * 0.295 + breathY, w * 0.125, w * 0.145, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(cx - w * 0.085, h * 0.355 + breathY, w * 0.055, w * 0.09, 0.22, 0, Math.PI * 2);
-  ctx.ellipse(cx + w * 0.085, h * 0.355 + breathY, w * 0.055, w * 0.09, -0.22, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Warm neck & chin shadow
-  ctx.fillStyle = '#8b5a3d';
-  ctx.beginPath();
-  ctx.roundRect(cx - w * 0.038, h * 0.36 + breathY, w * 0.076, w * 0.09, 10);
-  ctx.fill();
-
-  // Olive-emerald casual t-shirt / apron torso
-  const shirtGrad = ctx.createLinearGradient(cx - w * 0.25, h * 0.39, cx + w * 0.25, h * 0.63);
-  shirtGrad.addColorStop(0, '#3e5a44');
-  shirtGrad.addColorStop(0.55, '#2b4030');
-  shirtGrad.addColorStop(1, '#1a271d');
-  ctx.fillStyle = shirtGrad;
-  ctx.beginPath();
-  ctx.ellipse(cx, h * 0.51 + breathY, w * 0.23, w * 0.155, 0, Math.PI, 0, false);
-  ctx.lineTo(cx + w * 0.23, h * 0.61);
-  ctx.lineTo(cx - w * 0.23, h * 0.61);
-  ctx.closePath();
-  ctx.fill();
-
-  // Warm dark apron bib & straps over olive shirt
-  ctx.fillStyle = 'rgba(18, 22, 19, 0.72)';
-  ctx.beginPath();
-  ctx.roundRect(cx - w * 0.13, h * 0.445 + breathY, w * 0.26, h * 0.16, 10);
-  ctx.fill();
-
-  // Soft portrait face with warm rim lighting
-  const skinGrad = ctx.createRadialGradient(
-    cx - 5,
-    h * 0.295 + breathY,
-    4,
-    cx,
-    h * 0.305 + breathY,
-    w * 0.105
-  );
-  skinGrad.addColorStop(0, '#d2946d');
-  skinGrad.addColorStop(0.72, '#a66f4d');
-  skinGrad.addColorStop(1, '#73482f');
-  ctx.fillStyle = skinGrad;
-  ctx.beginPath();
-  ctx.ellipse(cx, h * 0.305 + breathY, w * 0.082, w * 0.102, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Soft hair bangs sweep
-  ctx.fillStyle = '#171210';
-  ctx.beginPath();
-  ctx.ellipse(cx, h * 0.245 + breathY, w * 0.086, w * 0.048, -0.08, Math.PI, 0, false);
-  ctx.fill();
-
-  // Forearms & gesturing hands prepping over the cutting board
-  ctx.fillStyle = '#b47a57';
-  ctx.beginPath();
-  ctx.roundRect(cx - w * 0.2 + handShift * 0.45, h * 0.495 + breathY, w * 0.14, w * 0.048, 12);
-  ctx.roundRect(cx + w * 0.05 - handShift * 0.45, h * 0.488 + breathY, w * 0.14, w * 0.048, 12);
-  ctx.fill();
-
-  // Warm wooden kitchen counter positioned right in lower-middle frame (above caption strip)
-  const woodGrad = ctx.createLinearGradient(0, h * 0.56, 0, h * 0.78);
-  woodGrad.addColorStop(0, '#785136');
-  woodGrad.addColorStop(0.35, '#523623');
-  woodGrad.addColorStop(1, '#1d140e');
-  ctx.fillStyle = woodGrad;
-  ctx.fillRect(0, h * 0.56, w, h * 0.44);
-
-  // Wooden cutting board + chopped red onions/shallots & fresh green herbs
-  ctx.fillStyle = '#9c6b45';
-  ctx.beginPath();
-  ctx.roundRect(w * 0.29, h * 0.57, w * 0.46, h * 0.058, 9);
-  ctx.fill();
-
-  ctx.fillStyle = 'rgba(229, 224, 216, 0.9)';
-  ctx.beginPath();
-  ctx.ellipse(w * 0.64, h * 0.585, w * 0.072, h * 0.019, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = '#a855f7';
-  ctx.beginPath();
-  ctx.arc(w * 0.41, h * 0.59, 4, 0, Math.PI * 2);
-  ctx.arc(w * 0.445, h * 0.595, 3.5, 0, Math.PI * 2);
-  ctx.arc(w * 0.47, h * 0.587, 3, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = '#4ade80';
-  ctx.beginPath();
-  ctx.arc(w * 0.51, h * 0.592, 3, 0, Math.PI * 2);
-  ctx.arc(w * 0.535, h * 0.588, 2.5, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Skillet / pan on left with subtle animated steam wisps
-  ctx.fillStyle = '#18181b';
-  ctx.beginPath();
-  ctx.ellipse(w * 0.16, h * 0.595, w * 0.105, h * 0.023, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#3f3f46';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.moveTo(w * 0.07, h * 0.595);
-  ctx.lineTo(w * 0.01, h * 0.61);
-  ctx.stroke();
-
-  for (let s = 0; s < 3; s++) {
-    const phase = (t * 0.9 + s * 0.35) % 1;
-    const sx = w * (0.13 + s * 0.03) + Math.sin(t * 2.5 + s) * 4;
-    const sy = h * 0.57 - phase * 26;
-    ctx.fillStyle = `rgba(255, 255, 255, ${(1 - phase) * 0.14})`;
-    ctx.beginPath();
-    ctx.arc(sx, sy, 4 + phase * 6, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Deep bottom gradient scrim so Sinhala captions read cleanly above the strip
   const vignette = ctx.createLinearGradient(0, h * 0.44, 0, h);
   vignette.addColorStop(0, 'rgba(8, 9, 12, 0.04)');
   vignette.addColorStop(0.38, 'rgba(8, 9, 12, 0.46)');
@@ -641,7 +811,6 @@ export function drawHeroProgressiveCaption(
         ctx.fill();
       }
 
-      // Draw crisp black outline without glow bleed, then apply highlight glow on fill
       if (look.strokeColor !== 'none' && !(look.pill && isActive)) {
         ctx.shadowColor = 'transparent';
         ctx.shadowBlur = 0;

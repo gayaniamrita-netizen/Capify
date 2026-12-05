@@ -1,0 +1,1274 @@
+import React, { useState } from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Shuffle,
+  Star,
+  UserCheck,
+} from 'lucide-react';
+import { CAPTION_LOOKS, DEFAULT_STYLE } from '../../constants/looks';
+import { anchorToCoordinates } from '../../utils/studioEffects';
+import { ApplyScopeSelector } from './ApplyScopeSelector';
+import type {
+  ApplyScope,
+  BigWordColorMode,
+  BigWordComesIn,
+  BigWordFrequency,
+  BigWordPosition,
+  CaptionLook,
+  FontWeightOption,
+  HighlightMode,
+  MotionComesIn,
+  PositionAnchor,
+  Project,
+  ProjectStyle,
+  ShadowMode,
+  TextColorMode,
+  WordsAppearMode,
+} from '../../types/capify';
+
+interface ScopedPanelProps {
+  project: Project;
+  style: ProjectStyle;
+  scope: ApplyScope;
+  onChangeScope: (scope: ApplyScope) => void;
+  onPatchStyle: (patch: Partial<ProjectStyle>) => void;
+  onSavePreset: () => void;
+}
+
+const LOOK_FILTER_CHIPS = [
+  'All',
+  'Favorites',
+  'Trending',
+  'Clean',
+  'Bold',
+  'Motion',
+  'Cinematic',
+  'Glow',
+  'Social',
+];
+
+const LOOK_SPECIMEN_MAP: Record<string, { top: string; bottom: string }> = {
+  'lime-star-pop': { top: 'captions', bottom: 'star' },
+  'premium-glow': { top: 'captions', bottom: 'premium' },
+  'sliding-violet-box': { top: 'captions', bottom: 'slide' },
+  'cyan-rise': { top: 'captions', bottom: 'rise' },
+  'impact-slam': { top: 'captions', bottom: 'slam' },
+  'ember-wipe': { top: 'captions', bottom: 'wipe' },
+  'tilted-sticker': { top: 'captions', bottom: 'sticker' },
+  'glow-stack': { top: 'captions', bottom: 'stack' },
+  'lime-burst': { top: 'captions', bottom: 'burst' },
+  'ruby-tilt': { top: 'captions', bottom: 'tilt' },
+};
+
+export const StudioStylesPanel: React.FC<{
+  project: Project;
+  lookCategory: string;
+  favorites: string[];
+  onSelectCategory: (cat: string) => void;
+  onToggleFavorite: (id: string) => void;
+  onApplyLook: (id: string) => void;
+  onSurpriseMe: () => void;
+  onSavePreset: () => void;
+}> = ({
+  project,
+  lookCategory,
+  favorites,
+  onSelectCategory,
+  onToggleFavorite,
+  onApplyLook,
+  onSurpriseMe,
+  onSavePreset,
+}) => {
+  const customLooks: CaptionLook[] = project.savedCustomLooks || [];
+  const allLooks = [...customLooks, ...CAPTION_LOOKS];
+  const filtered =
+    lookCategory === 'All'
+      ? allLooks
+      : lookCategory === 'Favorites'
+        ? allLooks.filter((l) => favorites.includes(l.id))
+        : allLooks.filter((l) => l.category === lookCategory);
+
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      <div className="px-4 pt-3.5 pb-2.5 border-b border-white/10 flex items-center justify-between shrink-0">
+        <h3 className="font-bold text-sm text-white">Styles</h3>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onSurpriseMe}
+            className="text-[11px] text-[#c8f53b] hover:underline flex items-center gap-1"
+          >
+            <Shuffle className="w-3 h-3" />
+            <span>Surprise me</span>
+          </button>
+          <button
+            type="button"
+            onClick={onSavePreset}
+            aria-label="Save style preset"
+            className="p-1.5 rounded-lg hover:bg-white/10 text-zinc-400 hover:text-white"
+          >
+            <Star className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      <div className="px-3 py-2 flex flex-wrap gap-1.5 border-b border-white/10 shrink-0">
+        {LOOK_FILTER_CHIPS.map((c) => (
+          <button
+            key={c}
+            type="button"
+            onClick={() => onSelectCategory(c)}
+            className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition ${
+              lookCategory === c
+                ? 'bg-[#f4f1df] text-black font-bold'
+                : 'bg-white/[0.06] text-zinc-300 hover:text-white'
+            }`}
+          >
+            {c === 'Favorites' ? '★' : c}
+          </button>
+        ))}
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto p-3">
+        <div className="grid grid-cols-2 gap-2.5">
+          {filtered.map((l) => {
+            const active = project.lookId === l.id;
+            const isFav = favorites.includes(l.id);
+            const specimen = LOOK_SPECIMEN_MAP[l.id] || {
+              top: 'captions',
+              bottom: l.name.split(' ').slice(-1)[0].toLowerCase(),
+            };
+
+            return (
+              <div
+                key={l.id}
+                className={`min-h-[112px] rounded-xl border transition relative overflow-hidden ${
+                  active
+                    ? 'border-[#c8f53b] bg-[#c8f53b]/[0.08]'
+                    : 'border-white/10 bg-white/[0.03] hover:border-white/25'
+                }`}
+              >
+                <button
+                  type="button"
+                  aria-label={`Favorite ${l.name}`}
+                  onClick={() => onToggleFavorite(l.id)}
+                  className="absolute top-2 right-2 text-zinc-400 hover:text-[#c8f53b] z-10 p-0.5"
+                >
+                  <Star
+                    className={`w-3.5 h-3.5 ${
+                      isFav ? 'text-[#c8f53b] fill-[#c8f53b]' : ''
+                    }`}
+                  />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onApplyLook(l.id)}
+                  className="w-full h-full flex flex-col justify-between text-center p-2"
+                >
+                  <div
+                    className="h-[74px] w-full rounded-lg flex flex-col items-center justify-center leading-none px-1 mb-1.5"
+                    style={{
+                      background:
+                        'radial-gradient(circle at 50% 60%, rgba(255,255,255,0.08), rgba(10,10,14,0.92))',
+                    }}
+                  >
+                    <span className="text-[10px] font-bold text-white/95">
+                      {specimen.top}
+                    </span>
+                    <span
+                      className="text-lg font-extrabold tracking-tight px-1.5 rounded"
+                      style={{
+                        color: l.active,
+                        backgroundColor: l.pill ? l.bg : 'transparent',
+                        textShadow: `0 0 14px ${l.glow}`,
+                        transform: l.tilt ? `rotate(${l.tilt}deg)` : undefined,
+                      }}
+                    >
+                      {specimen.bottom}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-medium text-zinc-200 truncate w-full">
+                    {l.name}
+                  </div>
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const StudioTextPanel: React.FC<ScopedPanelProps> = ({
+  style,
+  scope,
+  onChangeScope,
+  onPatchStyle,
+  onSavePreset,
+}) => {
+  const sinhalaFonts = [
+    'Noto Sans Sinhala',
+    'Abhaya Libre',
+    'Gemunu Libre',
+    'Yaldevi',
+    'Noto Serif Sinhala',
+  ];
+  const latinFonts = [
+    'Montserrat',
+    'Plus Jakarta Sans',
+    'DM Sans',
+    'JetBrains Mono',
+  ];
+
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      <ApplyScopeSelector
+        title="Text"
+        scope={scope}
+        onChangeScope={onChangeScope}
+        onSavePreset={onSavePreset}
+      />
+
+      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        <div className="space-y-2.5">
+          <div>
+            <label className="sr-only" htmlFor="sinhala-font-select">
+              Sinhala font family
+            </label>
+            <select
+              id="sinhala-font-select"
+              value={style.fontFamily || 'Noto Sans Sinhala'}
+              onChange={(e) => onPatchStyle({ fontFamily: e.target.value })}
+              className="w-full rounded-xl bg-white/[0.06] border border-white/10 px-3 py-2.5 text-sm font-semibold text-white"
+            >
+              {sinhalaFonts.map((f) => (
+                <option key={f} value={f} className="bg-zinc-900 text-white">
+                  සිංහල · {f}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="sr-only" htmlFor="latin-font-select">
+              Latin font family
+            </label>
+            <select
+              id="latin-font-select"
+              value={style.latinFontFamily || 'Montserrat'}
+              onChange={(e) => onPatchStyle({ latinFontFamily: e.target.value })}
+              className="w-full rounded-xl bg-white/[0.06] border border-white/10 px-3 py-2.5 text-sm font-semibold text-white"
+            >
+              {latinFonts.map((f) => (
+                <option key={f} value={f} className="bg-zinc-900 text-white">
+                  Aa · {f}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="space-y-3 pt-1">
+          <div>
+            <div className="flex justify-between text-xs mb-1">
+              <span className="text-zinc-300">Size</span>
+              <span className="font-mono tabular-nums text-zinc-200">
+                {style.fontSizePercent ?? 100}%
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Text size percentage"
+              min={60}
+              max={170}
+              value={style.fontSizePercent ?? 100}
+              onChange={(e) =>
+                onPatchStyle({ fontSizePercent: parseInt(e.target.value, 10) })
+              }
+              className="w-full"
+            />
+          </div>
+
+          <div>
+            <div className="flex justify-between text-xs mb-1">
+              <span className="text-zinc-300">Line height</span>
+              <span className="font-mono tabular-nums text-zinc-200">
+                {(style.lineHeight ?? 1.35).toFixed(2)}
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Line height"
+              min={1}
+              max={2}
+              step={0.05}
+              value={style.lineHeight ?? 1.35}
+              onChange={(e) =>
+                onPatchStyle({ lineHeight: parseFloat(e.target.value) })
+              }
+              className="w-full"
+            />
+          </div>
+
+          <div>
+            <div className="flex justify-between text-xs mb-1">
+              <span className="text-zinc-300">Letter spacing</span>
+              <span className="font-mono tabular-nums text-zinc-200">
+                {style.letterSpacing ?? 0}
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Letter spacing"
+              min={-2}
+              max={10}
+              step={1}
+              value={style.letterSpacing ?? 0}
+              onChange={(e) =>
+                onPatchStyle({ letterSpacing: parseInt(e.target.value, 10) })
+              }
+              className="w-full"
+            />
+          </div>
+        </div>
+
+        <div>
+          <div className="text-xs text-zinc-300 mb-2">Weight</div>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { id: 'medium', label: 'Medium' },
+                { id: 'bold', label: 'Bold' },
+                { id: 'heavy', label: 'Heavy' },
+              ] as { id: FontWeightOption; label: string }[]
+            ).map((wOpt) => {
+              const active = (style.fontWeight || 'bold') === wOpt.id;
+              return (
+                <button
+                  key={wOpt.id}
+                  type="button"
+                  onClick={() => onPatchStyle({ fontWeight: wOpt.id })}
+                  className={`py-2 rounded-xl text-xs font-semibold border transition ${
+                    active
+                      ? 'bg-[#f4f1df] text-black border-[#f4f1df]'
+                      : 'bg-white/[0.04] text-zinc-200 border-white/10 hover:border-white/25'
+                  }`}
+                >
+                  {wOpt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const BIG_WORD_SWATCHES = [
+  '#c4b5fd',
+  '#f472b6',
+  '#5eead4',
+  '#d97706',
+  '#fde68a',
+  '#f9a8d4',
+  '#99f6e4',
+  '#fef08a',
+  '#ffffff',
+];
+
+const TEXT_SWATCHES = [
+  '#fef3c7',
+  '#fde68a',
+  '#e2e8f0',
+  '#dcfce7',
+  '#fce7f3',
+  '#f5d0fe',
+  '#fed7aa',
+  '#ffffff',
+];
+
+export const StudioColorPanel: React.FC<ScopedPanelProps> = ({
+  style,
+  scope,
+  onChangeScope,
+  onPatchStyle,
+  onSavePreset,
+}) => {
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      <ApplyScopeSelector
+        title="Colour and fill"
+        scope={scope}
+        onChangeScope={onChangeScope}
+        onSavePreset={onSavePreset}
+      />
+
+      <div className="flex-1 overflow-y-auto p-4 space-y-5">
+        {/* Big word colour */}
+        <div className="space-y-2.5">
+          <div className="text-xs font-medium text-zinc-300">Big word colour</div>
+          <div className="grid grid-cols-5 p-0.5 rounded-full bg-black/60 border border-white/15">
+            {(
+              [
+                { id: 'colour', label: 'Colour' },
+                { id: 'gradient', label: 'Gradient' },
+                { id: 'gold', label: 'Gold' },
+                { id: 'silver', label: 'Silver' },
+                { id: 'chrome', label: 'Chrome' },
+              ] as { id: BigWordColorMode; label: string }[]
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => onPatchStyle({ bigWordColorMode: m.id })}
+                className={`py-1.5 rounded-full text-[10px] font-semibold transition ${
+                  (style.bigWordColorMode || 'colour') === m.id
+                    ? 'bg-[#f4f1df] text-black'
+                    : 'text-zinc-300 hover:text-white'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            {BIG_WORD_SWATCHES.map((hex) => {
+              const selected = (style.bigWordColor || '').toLowerCase() === hex;
+              return (
+                <button
+                  key={hex}
+                  type="button"
+                  aria-label={`Set big word color ${hex}`}
+                  onClick={() => onPatchStyle({ bigWordColor: hex })}
+                  className={`w-6 h-6 rounded-full transition ${
+                    selected
+                      ? 'ring-2 ring-white ring-offset-2 ring-offset-[#14151a]'
+                      : 'border border-white/20'
+                  }`}
+                  style={{ backgroundColor: hex }}
+                />
+              );
+            })}
+            <label
+              title="Custom color"
+              className="w-6 h-6 rounded-full border border-white/30 cursor-pointer overflow-hidden"
+              style={{
+                background:
+                  'conic-gradient(#f43f5e, #f59e0b, #c8f53b, #22d3ee, #8b5cf6, #f43f5e)',
+              }}
+            >
+              <input
+                type="color"
+                aria-label="Custom big word colour"
+                value={style.bigWordColor || '#99f6e4'}
+                onChange={(e) => onPatchStyle({ bigWordColor: e.target.value })}
+                className="opacity-0 w-full h-full cursor-pointer"
+              />
+            </label>
+          </div>
+        </div>
+
+        {/* Text colour */}
+        <div className="space-y-2.5 pt-3 border-t border-white/10">
+          <div className="text-xs font-medium text-zinc-300">Text colour</div>
+          <div className="grid grid-cols-2 p-0.5 rounded-full bg-black/60 border border-white/15">
+            {(
+              [
+                { id: 'solid', label: 'Solid' },
+                { id: 'gradient', label: 'Gradient' },
+              ] as { id: TextColorMode; label: string }[]
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => onPatchStyle({ textColorMode: m.id })}
+                className={`py-1.5 rounded-full text-xs font-semibold transition ${
+                  (style.textColorMode || 'solid') === m.id ||
+                  (m.id === 'gradient' &&
+                    ['gradient', 'gold', 'silver', 'chrome'].includes(
+                      style.textColorMode || ''
+                    ))
+                    ? 'bg-[#f4f1df] text-black'
+                    : 'text-zinc-300 hover:text-white'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            {TEXT_SWATCHES.map((hex) => (
+              <button
+                key={hex}
+                type="button"
+                aria-label={`Set text color ${hex}`}
+                onClick={() =>
+                  onPatchStyle({ textColor: hex, textColorMode: 'solid' })
+                }
+                className={`w-6 h-6 rounded-full transition ${
+                  style.textColor.toLowerCase() === hex &&
+                  style.textColorMode === 'solid'
+                    ? 'ring-2 ring-[#c8f53b] ring-offset-2 ring-offset-[#14151a]'
+                    : 'border border-white/20'
+                }`}
+                style={{ backgroundColor: hex }}
+              />
+            ))}
+          </div>
+
+          {/* Gradient Top / Bottom stops + Metal finish */}
+          <div className="space-y-2 pt-2">
+            <div className="flex items-center justify-between gap-2 text-xs text-zinc-300">
+              <span>Top</span>
+              <div
+                className="flex-1 h-2 rounded-full border border-white/15"
+                style={{
+                  background: `linear-gradient(90deg, ${style.textGradientTop || '#fff7d6'}, ${style.textGradientBottom || '#d4d4d8'})`,
+                }}
+              />
+              <span>Bottom</span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <label className="flex items-center gap-1.5 text-[11px] text-zinc-400 cursor-pointer">
+                <input
+                  type="color"
+                  aria-label="Gradient top color"
+                  value={style.textGradientTop || '#fff7d6'}
+                  onChange={(e) =>
+                    onPatchStyle({
+                      textGradientTop: e.target.value,
+                      textColorMode: 'gradient',
+                    })
+                  }
+                  className="w-6 h-6 rounded-full border-0 bg-transparent cursor-pointer"
+                />
+                <span>Top</span>
+              </label>
+              <label className="flex items-center gap-1.5 text-[11px] text-zinc-400 cursor-pointer">
+                <span>Bottom</span>
+                <input
+                  type="color"
+                  aria-label="Gradient bottom color"
+                  value={style.textGradientBottom || '#d4d4d8'}
+                  onChange={(e) =>
+                    onPatchStyle({
+                      textGradientBottom: e.target.value,
+                      textColorMode: 'gradient',
+                    })
+                  }
+                  className="w-6 h-6 rounded-full border-0 bg-transparent cursor-pointer"
+                />
+              </label>
+            </div>
+
+            <div>
+              <div className="text-[11px] text-zinc-400 mb-1.5">Metal finish</div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['gold', 'silver', 'chrome'] as const).map((finish) => (
+                  <button
+                    key={finish}
+                    type="button"
+                    onClick={() => onPatchStyle({ textColorMode: finish })}
+                    className={`py-1.5 rounded-lg text-[11px] font-semibold capitalize border transition ${
+                      style.textColorMode === finish
+                        ? 'bg-[#f4f1df] text-black border-[#f4f1df]'
+                        : 'bg-white/[0.04] text-zinc-300 border-white/10'
+                    }`}
+                  >
+                    {finish}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const StudioHighlightPanel: React.FC<ScopedPanelProps> = ({
+  style,
+  scope,
+  onChangeScope,
+  onPatchStyle,
+  onSavePreset,
+}) => {
+  const options: { id: HighlightMode; label: string }[] = [
+    { id: 'fill', label: 'Fill' },
+    { id: 'colour', label: 'Colour' },
+    { id: 'underline', label: 'Underline' },
+    { id: 'fill-up', label: 'Fill-up' },
+    { id: 'glow', label: 'Glow' },
+    { id: 'none', label: 'None' },
+  ];
+
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      <ApplyScopeSelector
+        title="Highlight"
+        scope={scope}
+        onChangeScope={onChangeScope}
+        onSavePreset={onSavePreset}
+      />
+
+      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        <div>
+          <div className="text-xs text-zinc-300 mb-2">The word being spoken</div>
+          <div className="grid grid-cols-3 gap-2">
+            {options.map((opt) => {
+              const active = (style.highlightMode || 'fill') === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() =>
+                    onPatchStyle({
+                      highlightMode: opt.id,
+                      glowEnabled: opt.id === 'glow' || style.glowEnabled,
+                      bgEnabled: opt.id === 'fill' ? style.bgEnabled : false,
+                    })
+                  }
+                  className={`py-2.5 rounded-xl text-xs font-semibold border transition ${
+                    active
+                      ? 'bg-[#c8f53b]/15 border-[#c8f53b] text-white'
+                      : 'bg-white/[0.04] border-white/10 text-zinc-300 hover:border-white/25'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-white/10 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-zinc-300">Highlight colour</span>
+            <input
+              type="color"
+              aria-label="Highlight accent colour"
+              value={style.activeColor || '#c8f53b'}
+              onChange={(e) => onPatchStyle({ activeColor: e.target.value })}
+              className="w-8 h-6 rounded bg-transparent border-0 cursor-pointer"
+            />
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-xs text-zinc-300">Word box pill</span>
+            <input
+              type="checkbox"
+              aria-label="Toggle word box pill"
+              checked={style.bgEnabled}
+              onChange={(e) => onPatchStyle({ bgEnabled: e.target.checked })}
+              className="accent-[#c8f53b] w-4 h-4"
+            />
+          </div>
+          {style.bgEnabled && (
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-zinc-300">Box pill colour</span>
+              <input
+                type="color"
+                aria-label="Word box pill colour"
+                value={style.bgColor.startsWith('#') ? style.bgColor : '#7c3aed'}
+                onChange={(e) => onPatchStyle({ bgColor: e.target.value })}
+                className="w-8 h-6 rounded bg-transparent border-0 cursor-pointer"
+              />
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const StudioOutlineShadowPanel: React.FC<ScopedPanelProps> = ({
+  style,
+  scope,
+  onChangeScope,
+  onPatchStyle,
+  onSavePreset,
+}) => {
+  const outlineSwatches = ['#000000', '#fef9c3', '#3b2f2f', '#475569'];
+  const shadowSwatches = ['#000000', '#3f3f46', '#475569', '#fef3c7', '#fecdd3', '#cffafe'];
+
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      <ApplyScopeSelector
+        title="Outline and shadow"
+        scope={scope}
+        onChangeScope={onChangeScope}
+        onSavePreset={onSavePreset}
+      />
+
+      <div className="flex-1 overflow-y-auto p-4 space-y-5">
+        <div className="space-y-2.5">
+          <div className="flex justify-between text-xs">
+            <span className="text-zinc-300">Outline</span>
+            <span className="font-mono text-zinc-200">
+              {style.strokeWidth > 0 ? `${style.strokeWidth}px` : 'Off'}
+            </span>
+          </div>
+          <input
+            type="range"
+            aria-label="Outline width"
+            min={0}
+            max={10}
+            value={style.strokeWidth}
+            onChange={(e) =>
+              onPatchStyle({ strokeWidth: parseInt(e.target.value, 10) })
+            }
+            className="w-full"
+          />
+          <div className="flex items-center gap-2">
+            {outlineSwatches.map((hex) => (
+              <button
+                key={hex}
+                type="button"
+                aria-label={`Set outline color ${hex}`}
+                onClick={() => onPatchStyle({ outlineColor: hex })}
+                className={`w-6 h-6 rounded-full ${
+                  (style.outlineColor || '#000000') === hex
+                    ? 'ring-2 ring-white ring-offset-2 ring-offset-[#14151a]'
+                    : 'border border-white/25'
+                }`}
+                style={{ backgroundColor: hex }}
+              />
+            ))}
+            <label
+              className="w-6 h-6 rounded-full border border-white/25 cursor-pointer overflow-hidden"
+              style={{
+                background:
+                  'conic-gradient(#f43f5e, #f59e0b, #c8f53b, #22d3ee, #8b5cf6, #f43f5e)',
+              }}
+            >
+              <input
+                type="color"
+                aria-label="Custom outline colour"
+                value={style.outlineColor || '#000000'}
+                onChange={(e) => onPatchStyle({ outlineColor: e.target.value })}
+                className="opacity-0 w-full h-full cursor-pointer"
+              />
+            </label>
+          </div>
+        </div>
+
+        <div className="space-y-3 pt-3 border-t border-white/10">
+          <div className="text-xs text-zinc-300">Shadow</div>
+          <div className="grid grid-cols-4 p-0.5 rounded-full bg-black/60 border border-white/15">
+            {(
+              [
+                { id: 'none', label: 'None' },
+                { id: 'drop', label: 'Drop' },
+                { id: 'glow', label: 'Glow' },
+                { id: '3d', label: '3D lift' },
+              ] as { id: ShadowMode; label: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() =>
+                  onPatchStyle({
+                    shadowMode: opt.id,
+                    glowEnabled: opt.id === 'glow',
+                  })
+                }
+                className={`py-1.5 rounded-full text-[11px] font-semibold transition ${
+                  (style.shadowMode || 'drop') === opt.id
+                    ? 'bg-[#f4f1df] text-black'
+                    : 'text-zinc-300 hover:text-white'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2">
+            {shadowSwatches.map((hex) => (
+              <button
+                key={hex}
+                type="button"
+                aria-label={`Set shadow color ${hex}`}
+                onClick={() => onPatchStyle({ shadowColor: hex })}
+                className={`w-6 h-6 rounded-full ${
+                  (style.shadowColor || '#000000') === hex
+                    ? 'ring-2 ring-white ring-offset-2 ring-offset-[#14151a]'
+                    : 'border border-white/25'
+                }`}
+                style={{ backgroundColor: hex }}
+              />
+            ))}
+          </div>
+
+          <div>
+            <div className="flex justify-between text-xs mb-1">
+              <span className="text-zinc-300">Opacity</span>
+              <span className="font-mono text-zinc-200">
+                {style.shadowOpacity ?? 88}%
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Shadow opacity"
+              min={0}
+              max={100}
+              value={style.shadowOpacity ?? 88}
+              onChange={(e) =>
+                onPatchStyle({ shadowOpacity: parseInt(e.target.value, 10) })
+              }
+              className="w-full"
+            />
+          </div>
+
+          <div>
+            <div className="flex justify-between text-xs mb-1">
+              <span className="text-zinc-300">Softness</span>
+              <span className="font-mono text-zinc-200">
+                {style.shadowSoftness ?? 100}%
+              </span>
+            </div>
+            <input
+              type="range"
+              aria-label="Shadow softness"
+              min={0}
+              max={100}
+              value={style.shadowSoftness ?? 100}
+              onChange={(e) =>
+                onPatchStyle({ shadowSoftness: parseInt(e.target.value, 10) })
+              }
+              className="w-full"
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const StudioMotionPanel: React.FC<ScopedPanelProps> = ({
+  style,
+  scope,
+  onChangeScope,
+  onPatchStyle,
+  onSavePreset,
+}) => {
+  const wordsAppearOpts: { id: WordsAppearMode; label: string }[] = [
+    { id: 'one', label: 'One' },
+    { id: 'two', label: 'Two' },
+    { id: 'three', label: 'Three' },
+    { id: 'buildup', label: 'Build up' },
+    { id: 'whole', label: 'Whole line' },
+  ];
+
+  const comesInOpts: { id: MotionComesIn; label: string }[] = [
+    { id: 'none', label: 'None' },
+    { id: 'fade', label: 'Fade' },
+    { id: 'rise', label: 'Rise' },
+    { id: 'word-rise', label: 'Word rise' },
+    { id: 'slam', label: 'Slam' },
+    { id: 'slide-up', label: 'Slide up' },
+    { id: 'slide-down', label: 'Slide down' },
+    { id: 'pop', label: 'Pop' },
+    { id: 'zoom', label: 'Zoom' },
+    { id: 'bounce', label: 'Bounce' },
+    { id: 'blur', label: 'Blur' },
+    { id: 'type', label: 'Type' },
+  ];
+
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      <ApplyScopeSelector
+        title="Motion"
+        scope={scope}
+        onChangeScope={onChangeScope}
+        onSavePreset={onSavePreset}
+      />
+
+      <div className="flex-1 overflow-y-auto p-4 space-y-5">
+        <div>
+          <div className="text-xs text-zinc-300 mb-2">Words appear</div>
+          <div className="grid grid-cols-3 gap-2">
+            {wordsAppearOpts.map((opt) => {
+              const active = (style.wordsAppear || 'whole') === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onPatchStyle({ wordsAppear: opt.id })}
+                  className={`py-2 px-2 rounded-xl text-xs font-semibold border transition ${
+                    active
+                      ? 'bg-[#c8f53b]/15 border-[#c8f53b] text-white'
+                      : 'bg-white/[0.04] border-white/10 text-zinc-300 hover:border-white/25'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div>
+          <div className="text-xs text-zinc-300 mb-2">Comes in</div>
+          <div className="grid grid-cols-3 gap-2">
+            {comesInOpts.map((opt) => {
+              const active = (style.comesIn || 'fade') === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onPatchStyle({ comesIn: opt.id })}
+                  className={`py-2 px-2 rounded-xl text-xs font-semibold border transition ${
+                    active
+                      ? 'bg-[#c8f53b]/15 border-[#c8f53b] text-white'
+                      : 'bg-white/[0.04] border-white/10 text-zinc-300 hover:border-white/25'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const StudioBigWordPanel: React.FC<ScopedPanelProps> = ({
+  style,
+  scope,
+  onChangeScope,
+  onPatchStyle,
+  onSavePreset,
+}) => {
+  const freqOpts: { id: BigWordFrequency; label: string }[] = [
+    { id: 'few', label: 'A few' },
+    { id: 'some', label: 'Some' },
+    { id: 'many', label: 'Many' },
+  ];
+  const comesInOpts: { id: BigWordComesIn; label: string }[] = [
+    { id: 'rise', label: 'Rise' },
+    { id: 'wipe', label: 'Wipe' },
+    { id: 'open', label: 'Open' },
+    { id: 'settle', label: 'Settle' },
+    { id: 'fade', label: 'Fade' },
+    { id: 'tilt-up', label: 'Tilt up' },
+    { id: 'marker', label: 'Marker' },
+    { id: 'from-line', label: 'From line' },
+  ];
+  const whereOpts: { id: BigWordPosition; label: string }[] = [
+    { id: 'middle', label: 'Middle' },
+    { id: 'chest', label: 'Chest' },
+    { id: 'low', label: 'Low' },
+  ];
+
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      <ApplyScopeSelector
+        title="Big word"
+        scope={scope}
+        onChangeScope={onChangeScope}
+        onSavePreset={onSavePreset}
+      />
+
+      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        <div>
+          <div className="text-xs text-zinc-300 mb-2">How many lines get one</div>
+          <div className="grid grid-cols-3 gap-2">
+            {freqOpts.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onPatchStyle({ bigWordFrequency: opt.id })}
+                className={`py-2 rounded-xl text-xs font-semibold border transition ${
+                  (style.bigWordFrequency || 'some') === opt.id
+                    ? 'bg-[#c8f53b]/15 border-[#c8f53b] text-white'
+                    : 'bg-white/[0.04] border-white/10 text-zinc-300'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-zinc-400 mt-1.5">
+            The big word&apos;s colour is in Colour and fill.
+          </p>
+        </div>
+
+        <div>
+          <div className="text-xs text-zinc-300 mb-2">Comes in</div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {comesInOpts.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onPatchStyle({ bigWordComesIn: opt.id })}
+                className={`py-2 px-1 rounded-xl text-[11px] font-semibold border transition ${
+                  (style.bigWordComesIn || 'from-line') === opt.id
+                    ? 'bg-[#c8f53b]/15 border-[#c8f53b] text-white'
+                    : 'bg-white/[0.04] border-white/10 text-zinc-300'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <div className="text-xs text-zinc-300 mb-2">Where</div>
+          <div className="grid grid-cols-3 gap-2">
+            {whereOpts.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() =>
+                  onPatchStyle({
+                    bigWordPosition: opt.id,
+                    verticalPos:
+                      opt.id === 'middle' ? 50 : opt.id === 'chest' ? 60 : 72,
+                  })
+                }
+                className={`py-2 rounded-xl text-xs font-semibold border transition ${
+                  (style.bigWordPosition || 'low') === opt.id
+                    ? 'bg-[#c8f53b]/15 border-[#c8f53b] text-white'
+                    : 'bg-white/[0.04] border-white/10 text-zinc-300'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-zinc-400 mt-2 leading-relaxed">
+            To pick a line&apos;s big word yourself, open Quick, click a word, and toggle Big word.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const ANCHOR_GRID: PositionAnchor[] = [
+  'top-left',
+  'top-center',
+  'top-right',
+  'middle-left',
+  'middle-center',
+  'middle-right',
+  'bottom-left',
+  'bottom-center',
+  'bottom-right',
+];
+
+export const StudioPositionPanel: React.FC<ScopedPanelProps> = ({
+  style,
+  scope,
+  onChangeScope,
+  onPatchStyle,
+  onSavePreset,
+}) => {
+  const [showBehindAdjust, setShowBehindAdjust] = useState(false);
+
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      <ApplyScopeSelector
+        title="Position"
+        scope={scope}
+        onChangeScope={onChangeScope}
+        onSavePreset={onSavePreset}
+      />
+
+      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        <div className="flex items-start gap-3">
+          {/* 3x3 anchor grid */}
+          <div className="grid grid-cols-3 gap-1 p-1.5 rounded-xl bg-black/50 border border-white/10 shrink-0">
+            {ANCHOR_GRID.map((anc) => {
+              const active = (style.positionAnchor || 'bottom-center') === anc;
+              return (
+                <button
+                  key={anc}
+                  type="button"
+                  aria-label={`Align ${anc}`}
+                  onClick={() => {
+                    const coords = anchorToCoordinates(anc);
+                    onPatchStyle({
+                      positionAnchor: anc,
+                      horizontalPos: coords.horizontalPos,
+                      verticalPos: coords.verticalPos,
+                    });
+                  }}
+                  className={`w-7 h-7 rounded-lg flex items-center justify-center text-[10px] font-bold transition ${
+                    active
+                      ? 'bg-[#f4f1df] text-black'
+                      : 'bg-white/[0.05] text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  ≡
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex-1 space-y-2.5 min-w-0">
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-zinc-300">Across</span>
+                <span className="font-mono text-zinc-200">
+                  {style.horizontalPos ?? 50}%
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Across position percentage"
+                min={10}
+                max={90}
+                value={style.horizontalPos ?? 50}
+                onChange={(e) =>
+                  onPatchStyle({ horizontalPos: parseInt(e.target.value, 10) })
+                }
+                className="w-full"
+              />
+            </div>
+
+            <div>
+              <div className="flex justify-between text-xs mb-1">
+                <span className="text-zinc-300">Down</span>
+                <span className="font-mono text-zinc-200">
+                  {style.verticalPos ?? 70}%
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Down position percentage"
+                min={12}
+                max={92}
+                value={style.verticalPos ?? 70}
+                onChange={(e) =>
+                  onPatchStyle({ verticalPos: parseInt(e.target.value, 10) })
+                }
+                className="w-full"
+              />
+            </div>
+          </div>
+        </div>
+
+        <p className="text-[11px] text-zinc-400">
+          You can also drag the captions on the video.
+        </p>
+
+        <div>
+          <div className="flex justify-between text-xs mb-1">
+            <span className="text-zinc-300">Rotate</span>
+            <span className="font-mono text-zinc-200">
+              {style.rotateDeg ?? 0}°
+            </span>
+          </div>
+          <input
+            type="range"
+            aria-label="Rotate captions"
+            min={-25}
+            max={25}
+            value={style.rotateDeg ?? 0}
+            onChange={(e) =>
+              onPatchStyle({ rotateDeg: parseInt(e.target.value, 10) })
+            }
+            className="w-full"
+          />
+        </div>
+
+        <div>
+          <div className="flex justify-between text-xs mb-1">
+            <span className="text-zinc-300">See-through</span>
+            <span className="font-mono text-zinc-200">
+              {(style.opacity ?? 100) >= 99 ? 'Solid' : `${style.opacity}%`}
+            </span>
+          </div>
+          <input
+            type="range"
+            aria-label="Caption opacity"
+            min={20}
+            max={100}
+            value={style.opacity ?? 100}
+            onChange={(e) =>
+              onPatchStyle({ opacity: parseInt(e.target.value, 10) })
+            }
+            className="w-full"
+          />
+        </div>
+
+        {/* Text behind the person */}
+        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <UserCheck className="w-4 h-4 text-[#c8f53b] shrink-0" />
+              <div>
+                <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                  <span>Text behind the person</span>
+                  <span className="px-1.5 py-0.5 rounded bg-amber-300/20 text-amber-200 text-[9px] font-bold">
+                    New
+                  </span>
+                </div>
+                <div className="text-[11px] text-zinc-400">
+                  Use the person button on any line
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowBehindAdjust((v) => !v)}
+              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-semibold text-zinc-200 flex items-center gap-1 shrink-0"
+            >
+              <span>Adjust</span>
+              {showBehindAdjust ? (
+                <ChevronUp className="w-3 h-3" />
+              ) : (
+                <ChevronDown className="w-3 h-3" />
+              )}
+            </button>
+          </div>
+
+          {showBehindAdjust && (
+            <div className="pt-2 border-t border-white/10 space-y-2.5">
+              <label className="flex items-center justify-between cursor-pointer text-xs">
+                <span className="text-zinc-300">Enable depth mask</span>
+                <input
+                  type="checkbox"
+                  checked={style.behindPerson}
+                  onChange={(e) => onPatchStyle({ behindPerson: e.target.checked })}
+                  className="accent-[#c8f53b] w-4 h-4"
+                />
+              </label>
+              <div>
+                <div className="flex justify-between text-[11px] mb-1">
+                  <span className="text-zinc-400">Edge feathering</span>
+                  <span className="font-mono text-zinc-200">
+                    {style.behindPersonSoftness ?? 35}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={style.behindPersonSoftness ?? 35}
+                  onChange={(e) =>
+                    onPatchStyle({
+                      behindPersonSoftness: parseInt(e.target.value, 10),
+                    })
+                  }
+                  className="w-full"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

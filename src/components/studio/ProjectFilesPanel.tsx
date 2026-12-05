@@ -1,0 +1,273 @@
+import React, { useState } from 'react';
+import { Mic, Plus, Trash2, UploadCloud, UserCheck } from 'lucide-react';
+import { SITE_MEDIA } from '../../constants/mediaAssets';
+import { formatTime } from '../../utils/sinhala';
+import type { CaptionLine, Project } from '../../types/capify';
+
+interface ProjectFilesPanelProps {
+  project: Project;
+  duration: number;
+  selectedLineId: string;
+  currentTime: number;
+  singlishEnabled: boolean;
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
+  onToggleSinglish: (v: boolean) => void;
+  onImportMediaFile: (file: File) => void;
+  onSelectLine: (id: string) => void;
+  onSeekTo: (t: number) => void;
+  onToggleBehindPerson: (lineId: string) => void;
+  onDeleteLine: (lineId: string) => void;
+  onAddLine: () => void;
+  onOpenLive: () => void;
+  onClickWord: (lineId: string, wordIdx: number, rect: DOMRect) => void;
+}
+
+export const ProjectFilesPanel: React.FC<ProjectFilesPanelProps> = ({
+  project,
+  duration,
+  selectedLineId,
+  currentTime,
+  singlishEnabled,
+  searchQuery,
+  onSearchChange,
+  onToggleSinglish,
+  onImportMediaFile,
+  onSelectLine,
+  onSeekTo,
+  onToggleBehindPerson,
+  onDeleteLine,
+  onAddLine,
+  onOpenLive,
+  onClickWord,
+}) => {
+  const [rightTab, setRightTab] = useState<'captions' | 'files'>('captions');
+  const wordCount = project.lines.reduce((a, l) => a + l.words.length, 0);
+  const filtered: CaptionLine[] = searchQuery
+    ? project.lines.filter((l) =>
+        l.words.some((w) =>
+          w.text.toLowerCase().includes(searchQuery.toLowerCase())
+        )
+      )
+    : project.lines;
+
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      {/* Compact Project files bar matching Studio right column */}
+      <div className="p-3 border-b border-white/10 bg-[#0c0c0f] shrink-0 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-bold text-white">Project files</span>
+          <div className="flex items-center gap-1 p-0.5 rounded-full bg-black border border-white/10 text-[10px]">
+            <button
+              type="button"
+              onClick={() => setRightTab('captions')}
+              className={`px-2 py-0.5 rounded-full font-semibold ${
+                rightTab === 'captions'
+                  ? 'bg-[#c8f53b] text-black'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              Captions
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab('files')}
+              className={`px-2 py-0.5 rounded-full font-semibold ${
+                rightTab === 'files'
+                  ? 'bg-[#c8f53b] text-black'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              Files
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-stretch gap-2">
+          <div className="relative w-24 h-16 rounded-xl overflow-hidden border border-white/15 shrink-0 bg-black">
+            <img
+              src={SITE_MEDIA.heroKitchen.webp}
+              alt={project.name}
+              className="w-full h-full object-cover"
+            />
+            <span className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-black/80 text-[9px] font-mono text-white">
+              {formatTime(duration)}
+            </span>
+          </div>
+
+          <label className="flex-1 cursor-pointer rounded-xl border border-dashed border-white/20 hover:border-[#c8f53b] bg-white/[0.02] px-2.5 py-2 flex flex-col items-center justify-center text-center transition">
+            <UploadCloud className="w-4 h-4 text-zinc-300 mb-1" />
+            <span className="text-[11px] font-medium text-zinc-200 leading-tight">
+              Import videos or sounds
+            </span>
+            <input
+              type="file"
+              accept="video/*,audio/*"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) onImportMediaFile(f);
+                e.target.value = '';
+              }}
+            />
+          </label>
+        </div>
+      </div>
+
+      {rightTab === 'files' ? (
+        <div className="flex-1 overflow-y-auto p-3 space-y-3">
+          <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 space-y-1.5">
+            <div className="text-xs font-semibold text-white truncate">
+              {project.name}
+            </div>
+            <div className="text-[11px] text-zinc-400">
+              {project.aspectRatio} · {formatTime(duration)} · {project.lines.length} caption lines
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenLive}
+            className="w-full py-2.5 rounded-xl bg-white/[0.06] hover:bg-[#c8f53b] hover:text-black text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+          >
+            <Mic className="w-3.5 h-3.5" />
+            <span>Record new audio track</span>
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-col flex-1 min-h-0">
+          <div className="px-3.5 py-2.5 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+            <div className="font-bold text-xs flex items-center gap-2">
+              <span>Captions</span>
+              <span className="text-[11px] font-normal text-zinc-400 tabular-nums">
+                {project.lines.length} lines · {wordCount} words
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={onOpenLive}
+                title="Open Live Mic Transcribe"
+                className="px-2 py-1 rounded-lg bg-white/10 hover:bg-[#c8f53b] hover:text-black text-[11px] font-semibold transition flex items-center gap-1"
+              >
+                <Mic className="w-3 h-3" />
+                <span>Mic</span>
+              </button>
+              <button
+                type="button"
+                onClick={onAddLine}
+                className="px-2 py-1 rounded-lg bg-white/10 hover:bg-[#c8f53b] hover:text-black text-[11px] font-semibold transition flex items-center gap-1"
+              >
+                <Plus className="w-3 h-3" />
+                <span>Line</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="px-3.5 py-2 border-b border-white/10 bg-black/30 flex items-center justify-between gap-2 shrink-0">
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={singlishEnabled}
+                onChange={(e) => onToggleSinglish(e.target.checked)}
+                className="accent-[#c8f53b] w-3.5 h-3.5"
+              />
+              <span className="text-[11px] font-medium text-zinc-200">
+                Singlish typing
+              </span>
+            </label>
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="Search..."
+              className="w-24 rounded-lg bg-black/60 border border-white/10 px-2 py-1 text-[11px] text-white focus:outline-none focus:border-[#c8f53b]"
+            />
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+            {filtered.map((line, idx) => {
+              const start = line.words[0]?.start ?? 0;
+              const end = line.words[line.words.length - 1]?.end ?? 0;
+              const isSel = selectedLineId === line.id;
+              return (
+                <div
+                  key={line.id}
+                  className={`rounded-xl p-2.5 border transition ${
+                    isSel
+                      ? 'border-[#c8f53b]/60 bg-[#c8f53b]/[0.06]'
+                      : 'border-white/10 bg-white/[0.02] hover:border-white/20'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-[11px] text-zinc-400 mb-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectLine(line.id);
+                        onSeekTo(start + 0.05);
+                      }}
+                      className="font-mono font-semibold text-zinc-300 hover:text-[#c8f53b] tabular-nums"
+                    >
+                      {String(idx + 1).padStart(2, '0')} · {formatTime(start)} →{' '}
+                      {formatTime(end)}
+                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onToggleBehindPerson(line.id)}
+                        title="Text behind person"
+                        className={`p-1 rounded hover:bg-white/10 ${
+                          line.behindPerson ? 'text-[#c8f53b]' : 'text-zinc-500'
+                        }`}
+                      >
+                        <UserCheck className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteLine(line.id)}
+                        aria-label={`Delete line ${idx + 1}`}
+                        className="p-1 rounded hover:bg-red-500/20 text-zinc-500 hover:text-red-400"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {line.words.map((w, wIdx) => {
+                      const isActiveWord =
+                        currentTime >= w.start && currentTime <= w.end;
+                      return (
+                        <button
+                          key={`${line.id}-${wIdx}`}
+                          type="button"
+                          onClick={(ev) => {
+                            onSelectLine(line.id);
+                            onSeekTo(w.start + 0.02);
+                            onClickWord(
+                              line.id,
+                              wIdx,
+                              ev.currentTarget.getBoundingClientRect()
+                            );
+                          }}
+                          className={`px-2 py-0.5 rounded-md text-sm sinhala-text transition ${
+                            isActiveWord
+                              ? 'bg-[#c8f53b] text-black font-bold'
+                              : w.isBigWord
+                                ? 'bg-teal-400/20 text-teal-200 border border-teal-400/40 font-semibold'
+                                : 'bg-white/5 text-white hover:bg-white/15'
+                          }`}
+                        >
+                          {w.text}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
