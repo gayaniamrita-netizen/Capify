@@ -353,10 +353,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   <span className="text-zinc-300">Rendering captioned video...</span>
                   <span className="font-mono tabular-nums text-[#c8f53b]">{progress}%</span>
                 </div>
-                <div className="w-full h-2 rounded-full bg-zinc-800 overflow-hidden">
+                <div className="w-full h-2 rounded-full bg-white/[0.08] overflow-hidden">
                   <div
-                    className="h-full bg-[#c8f53b] transition-all"
-                    style={{ width: `${progress}%` }}
+                    className="h-full rounded-full lime-striped-bar transition-[width] duration-200"
+                    style={{ width: `${Math.max(4, progress)}%` }}
                   />
                 </div>
               </div>

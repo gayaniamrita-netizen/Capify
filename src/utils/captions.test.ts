@@ -12,6 +12,12 @@ import {
 } from './captions';
 import { downsampleTo16kPCM, computeRmsLevel, encodeWav16k } from './audioResample';
 import { safeParseJsonResponse } from './api';
+import {
+  computeCaptionProgressSnapshot,
+  computeTranscribeStagePercent,
+  formatByteSize,
+  formatMediaDuration,
+} from './captionProgress';
 import type { CaptionLine } from '../types/capify';
 
 const mockLines: CaptionLine[] = [
@@ -131,5 +137,59 @@ test('canDrawVideoFrame guards zero-dimension audio-only files and unloaded vide
   assert.equal(canDrawVideoFrame(true, 4, 0, 0), false);
   assert.equal(canDrawVideoFrame(true, 1, 1080, 1920), false);
   assert.equal(canDrawVideoFrame(false, 4, 1080, 1920), false);
+});
+
+test('computeCaptionProgressSnapshot tracks stages, monotonic percent, and provider privacy line', () => {
+  assert.equal(formatMediaDuration(92), '1:32');
+  assert.equal(formatMediaDuration(0), '');
+  assert.equal(formatByteSize(1_950_000), '1.9 MB');
+  assert.equal(formatByteSize(420_000), '410 KB');
+
+  const audioPhase = computeCaptionProgressSnapshot({
+    activeStage: 'audio',
+    audioPercent: 50,
+    providerId: 'gemini',
+    providerName: 'Google Gemini (Own Key)',
+    modelName: 'gemini-2.5-flash',
+    hasOwnKey: true,
+  });
+  assert.equal(audioPhase.stages[0].status, 'active');
+  assert.equal(audioPhase.stages[1].status, 'pending');
+  assert.ok(audioPhase.overallPercent > 0 && audioPhase.overallPercent <= 22);
+
+  const transcribePhase = computeCaptionProgressSnapshot({
+    activeStage: 'transcribe',
+    audioPercent: 100,
+    enginePercent: 100,
+    transcribeElapsedMs: 6000,
+    durationSec: 20,
+    extractedBytes: 640_000,
+    usedCompactWav: true,
+    providerId: 'gemini',
+    providerName: 'Google Gemini (Own Key)',
+    modelName: 'gemini-2.5-flash',
+    hasOwnKey: true,
+  });
+  assert.equal(transcribePhase.stages[0].status, 'completed');
+  assert.equal(transcribePhase.stages[1].status, 'completed');
+  assert.equal(transcribePhase.stages[2].status, 'active');
+  assert.equal(transcribePhase.stages[3].status, 'pending');
+  assert.match(
+    transcribePhase.stages[2].subtitle,
+    /Sent to Google Gemini with your own key\. Only the audio, never the video\./
+  );
+  assert.ok(transcribePhase.overallPercent >= 36 && transcribePhase.overallPercent <= 88);
+  assert.ok(computeTranscribeStagePercent(2000, 10) < computeTranscribeStagePercent(12000, 10));
+
+  const timingDone = computeCaptionProgressSnapshot({
+    activeStage: 'timing',
+    timingPercent: 100,
+    providerId: 'openai',
+    providerName: 'OpenAI (Own Key)',
+    modelName: 'gpt-4o-transcribe',
+    hasOwnKey: true,
+  });
+  assert.equal(timingDone.overallPercent, 100);
+  assert.equal(timingDone.stages[3].status, 'active');
 });
 
