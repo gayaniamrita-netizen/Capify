@@ -9,6 +9,7 @@ import { ScriptView } from './components/ScriptView';
 import { EditorShell } from './components/EditorShell';
 import { TranscribeModal } from './components/TranscribeModal';
 import { AccountAndAiModal } from './components/AccountAndAiModal';
+import { CAPIFY_LOGO_URL, OfflineIndicator } from './components/PWAInstallButton';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { CAPTION_LOOKS, createDefaultProject } from './constants/looks';
 import {
@@ -307,6 +308,7 @@ function CapifyAppContent() {
 
   return (
     <div className="min-h-screen flex flex-col">
+      <OfflineIndicator />
       {/* Toasts */}
       <div className="fixed bottom-20 lg:bottom-6 right-4 z-[120] flex flex-col gap-2 pointer-events-none max-w-sm">
         {toasts.map((t) => (
@@ -407,7 +409,14 @@ function CapifyAppContent() {
 
           <footer className="border-t border-white/10 py-10 mt-auto">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-500">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5">
+                <img
+                  src={CAPIFY_LOGO_URL}
+                  alt="Capify logo"
+                  width={24}
+                  height={24}
+                  className="w-6 h-6 rounded-md object-cover border border-white/15 shrink-0"
+                />
                 <span className="font-bold text-white">Capify</span>
                 <span aria-hidden="true">·</span>
                 <span>

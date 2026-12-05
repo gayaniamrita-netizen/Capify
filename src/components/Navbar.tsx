@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Cloud, KeyRound, Menu, User, X } from 'lucide-react';
+import { CAPIFY_LOGO_URL, PWAInstallButton } from './PWAInstallButton';
 import type { AppView, CapifyUser } from '../types/capify';
 
 interface NavbarProps {
@@ -45,22 +46,13 @@ export const Navbar: React.FC<NavbarProps> = ({
           onClick={() => handleNav('home')}
           className="flex items-center gap-2.5 whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#c8f53b] rounded-lg"
         >
-          <span className="w-8 h-8 rounded-lg bg-[#c8f53b] text-black flex items-center justify-center font-black">
-            <svg
-              width="17"
-              height="17"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.6"
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <line x1="4" y1="7" x2="20" y2="7" />
-              <line x1="4" y1="12" x2="15" y2="12" />
-              <line x1="4" y1="17" x2="18" y2="17" />
-            </svg>
-          </span>
+          <img
+            src={CAPIFY_LOGO_URL}
+            alt="Capify logo"
+            width={36}
+            height={36}
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl object-cover border border-white/15 shadow-sm shrink-0"
+          />
           <span className="font-bold text-lg tracking-tight text-white">
             Capify
           </span>
@@ -135,6 +127,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             </span>
           </button>
 
+          <PWAInstallButton variant="header" />
+
           <button
             type="button"
             onClick={onOpenEditor}
@@ -205,6 +199,10 @@ export const Navbar: React.FC<NavbarProps> = ({
               <KeyRound className="w-4 h-4 text-[#c8f53b]" />
               <span>AI Providers &amp; Keys ({aiProviderLabel})</span>
             </button>
+            <PWAInstallButton
+              variant="menu"
+              onActionComplete={() => setMobileOpen(false)}
+            />
           </div>
         </div>
       )}

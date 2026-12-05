@@ -18,6 +18,7 @@ import {
   formatByteSize,
   formatMediaDuration,
 } from './captionProgress';
+import { isIOSUserAgent } from '../hooks/usePWAInstall';
 import type { CaptionLine } from '../types/capify';
 
 const mockLines: CaptionLine[] = [
@@ -191,5 +192,12 @@ test('computeCaptionProgressSnapshot tracks stages, monotonic percent, and provi
   });
   assert.equal(timingDone.overallPercent, 100);
   assert.equal(timingDone.stages[3].status, 'active');
+});
+
+test('isIOSUserAgent detects iPhone/iPad Safari and excludes Android/Desktop', () => {
+  assert.equal(isIOSUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X)'), true);
+  assert.equal(isIOSUserAgent('Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)'), true);
+  assert.equal(isIOSUserAgent('Mozilla/5.0 (Linux; Android 14; Pixel 8)'), false);
+  assert.equal(isIOSUserAgent('Mozilla/5.0 (X11; Linux x86_64) Chrome/126.0.0.0'), false);
 });
 
