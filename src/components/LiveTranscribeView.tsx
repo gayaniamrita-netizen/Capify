@@ -12,11 +12,13 @@ import {
   Upload,
   Wand2,
 } from 'lucide-react';
+import { SITE_MEDIA } from '../constants/mediaAssets';
 import { buildProviderRequestHeaders, getProviderMeta } from '../utils/aiProviderConfig';
 import { safeParseJsonResponse } from '../utils/api';
 import { computeRmsLevel, downsampleTo16kPCM, int16ToBase64 } from '../utils/audioResample';
 import { segmentsToCaptionLines } from '../utils/captions';
 import { buildSubtitleFile, formatTime, transliterateSinglish } from '../utils/sinhala';
+import { OptimizedImage } from './OptimizedImage';
 import type {
   AiProviderSettings,
   CaptionLine,
@@ -770,18 +772,28 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
 
         {/* Finalized Segments */}
         {segments.length === 0 && !interimText ? (
-          <div className="py-14 text-center space-y-3">
-            <div className="w-12 h-12 rounded-2xl bg-white/5 text-zinc-400 flex items-center justify-center mx-auto">
-              <MicOff className="w-6 h-6" />
+          <div className="py-8 sm:py-10 flex flex-col md:flex-row items-center gap-6 text-left">
+            <div className="relative w-full md:w-72 aspect-[16/9] rounded-2xl overflow-hidden border border-white/10 bg-zinc-950 shrink-0">
+              <OptimizedImage
+                asset={SITE_MEDIA.liveVocal}
+                sizes="(max-width: 768px) 92vw, 288px"
+                className="w-full h-full"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
             </div>
-            <p className="text-sm font-medium text-zinc-300">
-              No live transcription yet
-            </p>
-            <p className="text-xs text-zinc-500 max-w-md mx-auto">
-              Tap <strong>Start microphone</strong> above and speak in Sinhala (e.g.{' '}
-              <span className="sinhala-text text-zinc-300">&ldquo;ආයුබෝවන් ඔයාලට&rdquo;</span>)
-              to see words appear in real time.
-            </p>
+            <div className="space-y-2.5 text-center md:text-left">
+              <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#c8f53b]">
+                <MicOff className="w-4 h-4" />
+                <span>Waiting for Sinhala or mixed English speech</span>
+              </div>
+              <p className="text-base font-bold text-white">No live transcription yet</p>
+              <p className="text-xs sm:text-sm text-zinc-400 max-w-md leading-relaxed">
+                Tap <strong className="text-white">Start microphone</strong> above and speak naturally in
+                Sinhala (e.g.{' '}
+                <span className="sinhala-text text-zinc-200">&ldquo;ආයුබෝවන් ඔයාලට&rdquo;</span>
+                ) to watch words appear live with exact timestamps.
+              </p>
+            </div>
           </div>
         ) : (
           <div className="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">

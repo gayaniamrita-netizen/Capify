@@ -36,6 +36,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { CAPTION_LOOKS, SAMPLE_LINES } from '../constants/looks';
+import { SITE_MEDIA } from '../constants/mediaAssets';
 import {
   computeProjectDuration,
   findActiveLineAndWord,
@@ -158,12 +159,27 @@ export const EditorShell: React.FC<EditorShellProps> = ({
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const sampleBgRef = useRef<HTMLImageElement | null>(null);
   const lastWordKeyRef = useRef<string>('');
   const timeRef = useRef(currentTime);
   timeRef.current = currentTime;
 
   const projectRef = useRef(project);
   projectRef.current = project;
+
+  useEffect(() => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => redraw();
+    img.onerror = () => {
+      if (img.src && !img.src.endsWith(SITE_MEDIA.heroKitchen.fallback)) {
+        img.src = SITE_MEDIA.heroKitchen.fallback;
+      }
+    };
+    img.src = SITE_MEDIA.heroKitchen.webp;
+    sampleBgRef.current = img;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     setDuration(computeProjectDuration(project.lines, videoRef.current?.duration || 0));
@@ -220,7 +236,15 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   const redraw = (t = timeRef.current) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    drawEditorFrame(canvas, projectRef.current, t, videoRef.current, Boolean(videoUrl));
+    drawEditorFrame(
+      canvas,
+      projectRef.current,
+      t,
+      videoRef.current,
+      Boolean(videoUrl),
+      null,
+      sampleBgRef.current
+    );
   };
 
   useEffect(() => {

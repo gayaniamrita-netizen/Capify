@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { CAPTION_LOOKS } from '../constants/looks';
+import { getLookDeckMedia } from '../constants/mediaAssets';
+import { OptimizedImage } from './OptimizedImage';
 import type { EditorMode } from '../types/capify';
 
 interface LooksGalleryViewProps {
@@ -47,48 +49,69 @@ export const LooksGalleryView: React.FC<LooksGalleryViewProps> = ({ onSelectLook
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-        {items.map((l) => (
-          <button
-            key={l.id}
-            type="button"
-            onClick={() => onSelectLook('quick', l.id)}
-            className="glass rounded-2xl p-3 text-left hover:border-[#c8f53b]/60 transition group"
-          >
-            <div className="aspect-[9/13] rounded-xl bg-zinc-950 border border-white/10 flex flex-col items-center justify-center p-3 relative overflow-hidden">
-              <div
-                className="absolute inset-0 opacity-25"
-                style={{
-                  background: `radial-gradient(circle at 50% 40%, ${l.active}, transparent 70%)`,
-                }}
-              />
-              <div
-                className="relative z-10 text-center sinhala-text font-bold text-base"
-                style={{ transform: `rotate(${l.tilt}deg)` }}
-              >
-                <span style={{ color: l.text }}>ඔයාගේ </span>
-                <span
-                  className="px-2 py-0.5 rounded-md"
+        {items.map((l, idx) => {
+          const media = getLookDeckMedia(idx);
+          return (
+            <button
+              key={l.id}
+              type="button"
+              onClick={() => onSelectLook('quick', l.id)}
+              className="glass rounded-2xl p-3 text-left hover:border-[#c8f53b]/60 transition group"
+            >
+              <div className="aspect-[9/13] rounded-xl bg-zinc-950 border border-white/10 flex flex-col items-center justify-end p-3 pb-4 relative overflow-hidden">
+                <OptimizedImage
+                  asset={media}
+                  eager={idx < 5}
+                  sizes="(max-width: 640px) 45vw, 210px"
+                  className="absolute inset-0 w-full h-full transition-transform duration-500 group-hover:scale-105"
+                />
+                <div
+                  className="absolute inset-0"
                   style={{
-                    color: l.active,
-                    background: l.pill ? l.bg : 'transparent',
-                    textShadow: `0 0 12px ${l.glow}`,
+                    background: `linear-gradient(to top, rgba(6,7,9,0.92) 8%, rgba(6,7,9,0.42) 52%, rgba(6,7,9,0.12) 100%)`,
                   }}
-                >
-                  video
-                </span>
-                <span className="block mt-0.5" style={{ color: l.text }}>
-                  එකට
-                </span>
+                />
+                <div
+                  className="absolute inset-0 opacity-25 mix-blend-screen"
+                  style={{
+                    background: `radial-gradient(circle at 50% 72%, ${l.active}, transparent 68%)`,
+                  }}
+                />
+                {(() => {
+                  const nonPillText =
+                    l.pill && /^#1[0-9a-f]{5}$/i.test(l.text) ? '#ffffff' : l.text;
+                  return (
+                    <div
+                      className="relative z-10 text-center sinhala-text font-bold text-base drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]"
+                      style={{ transform: `rotate(${l.tilt}deg)` }}
+                    >
+                      <span style={{ color: nonPillText }}>ඔයාගේ </span>
+                      <span
+                        className="px-2 py-0.5 rounded-md"
+                        style={{
+                          color: l.active,
+                          background: l.pill ? l.bg : 'transparent',
+                          textShadow: l.pill ? 'none' : `0 0 12px ${l.glow}`,
+                        }}
+                      >
+                        video
+                      </span>
+                      <span className="block mt-0.5" style={{ color: nonPillText }}>
+                        එකට
+                      </span>
+                    </div>
+                  );
+                })()}
               </div>
-            </div>
-            <div className="mt-2.5 flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-white group-hover:text-[#c8f53b] truncate">
-                {l.name}
-              </span>
-              <span className="text-[11px] text-zinc-400 shrink-0">{l.category}</span>
-            </div>
-          </button>
-        ))}
+              <div className="mt-2.5 flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-white group-hover:text-[#c8f53b] truncate">
+                  {l.name}
+                </span>
+                <span className="text-[11px] text-zinc-400 shrink-0">{l.category}</span>
+              </div>
+            </button>
+          );
+        })}
       </div>
     </main>
   );

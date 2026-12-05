@@ -1,5 +1,7 @@
 import React from 'react';
 import { LEADERBOARD_DATA } from '../constants/looks';
+import { LEADERBOARD_CREATOR_MEDIA } from '../constants/mediaAssets';
+import { OptimizedImage } from './OptimizedImage';
 
 export const LeaderboardView: React.FC = () => {
   return (
@@ -12,36 +14,46 @@ export const LeaderboardView: React.FC = () => {
         </p>
       </div>
       <div className="glass rounded-3xl overflow-hidden divide-y divide-white/10">
-        {LEADERBOARD_DATA.map((r) => (
-          <div
-            key={r.rank}
-            className="p-4 sm:px-6 flex items-center justify-between gap-4 hover:bg-white/5 transition"
-          >
-            <div className="flex items-center gap-4">
-              <div
-                className={`w-8 h-8 rounded-full font-extrabold text-sm flex items-center justify-center tabular-nums ${
-                  r.rank === 1 ? 'bg-[#c8f53b] text-black' : 'bg-white/10 text-white'
-                }`}
-              >
-                {r.rank}
+        {LEADERBOARD_DATA.map((r, idx) => {
+          const avatarAsset = LEADERBOARD_CREATOR_MEDIA[idx % LEADERBOARD_CREATOR_MEDIA.length];
+          return (
+            <div
+              key={r.rank}
+              className="p-4 sm:px-6 flex items-center justify-between gap-4 hover:bg-white/5 transition"
+            >
+              <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
+                <div
+                  className={`w-8 h-8 rounded-full font-extrabold text-sm flex items-center justify-center tabular-nums shrink-0 ${
+                    r.rank === 1 ? 'bg-[#c8f53b] text-black' : 'bg-white/10 text-white'
+                  }`}
+                >
+                  {r.rank}
+                </div>
+                <OptimizedImage
+                  asset={avatarAsset}
+                  eager={idx < 3}
+                  altOverride={`${r.name} portrait`}
+                  className="w-11 h-11 rounded-full overflow-hidden border border-white/15 shrink-0"
+                  imgClassName="object-cover object-top"
+                />
+                <div className="min-w-0">
+                  <div className="font-bold text-white text-sm sm:text-base truncate">{r.name}</div>
+                  <div className="text-xs text-zinc-400 truncate">{r.handle}</div>
+                </div>
               </div>
-              <div>
-                <div className="font-bold text-white text-sm sm:text-base">{r.name}</div>
-                <div className="text-xs text-zinc-400">{r.handle}</div>
+              <div className="flex items-center gap-4 sm:gap-8 text-right tabular-nums shrink-0">
+                <div>
+                  <div className="font-bold text-white text-sm">{r.videos}</div>
+                  <div className="text-[11px] text-zinc-500">videos</div>
+                </div>
+                <div>
+                  <div className="font-bold text-[#c8f53b] text-sm">{r.hours}h</div>
+                  <div className="text-[11px] text-zinc-500">edited</div>
+                </div>
               </div>
             </div>
-            <div className="flex items-center gap-4 sm:gap-8 text-right tabular-nums">
-              <div>
-                <div className="font-bold text-white text-sm">{r.videos}</div>
-                <div className="text-[11px] text-zinc-500">videos</div>
-              </div>
-              <div>
-                <div className="font-bold text-[#c8f53b] text-sm">{r.hours}h</div>
-                <div className="text-[11px] text-zinc-500">edited</div>
-              </div>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </main>
   );

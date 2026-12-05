@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
@@ -14,8 +14,10 @@ import {
   Upload,
   Zap,
 } from 'lucide-react';
-import { CAPTION_LOOKS, FAQ_DATA, SAMPLE_LINES } from '../constants/looks';
-import { drawCaptionLineOnCanvas, drawStylizedScene } from '../utils/canvasRenderer';
+import { CAPTION_LOOKS, FAQ_DATA } from '../constants/looks';
+import { SITE_MEDIA, getLookDeckMedia } from '../constants/mediaAssets';
+import { HeroPhonePreview } from './HeroPhonePreview';
+import { OptimizedImage } from './OptimizedImage';
 import type { AppView, EditorMode } from '../types/capify';
 
 interface HomeViewProps {
@@ -24,69 +26,21 @@ interface HomeViewProps {
   onUploadMedia: (file: File) => void;
 }
 
-const HERO_LOOK_IDS = [
-  'lime-star-pop',
-  'gradient-type-box',
-  'cyan-rise',
-  'hot-letter-type',
-  'peach-word-pill',
-];
-
 const TIMING_WORDS = ['අද', 'අපි', 'අලුත්', 'recipe', 'එකක්', 'හදමු'];
-const STRIP_WORDS = ['අද', 'අපි', 'අලුත්', 'recipe', 'එකක්', 'හදමු', 'ගෙදර', 'තියෙන'];
 
 export const HomeView: React.FC<HomeViewProps> = ({
   onNavigate,
   onOpenSample,
   onUploadMedia,
 }) => {
-  const [heroLookId, setHeroLookId] = useState('lime-star-pop');
   const [timingDemo, setTimingDemo] = useState<'word' | 'line'>('word');
   const [activeTickIdx, setActiveTickIdx] = useState(1);
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const heroLookRef = useRef(heroLookId);
-  heroLookRef.current = heroLookId;
 
   useEffect(() => {
-    let tick = 0;
     const timer = window.setInterval(() => {
-      tick += 0.05;
-      setActiveTickIdx(Math.floor(tick * 2) % TIMING_WORDS.length);
-
-      const canvas = canvasRef.current;
-      if (canvas) {
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          drawStylizedScene(ctx, canvas.width, canvas.height, tick, true);
-          const look =
-            CAPTION_LOOKS.find((l) => l.id === heroLookRef.current) || CAPTION_LOOKS[0];
-          const t = (tick % 3.2) + 1.8;
-          drawCaptionLineOnCanvas(ctx, canvas.width, canvas.height, SAMPLE_LINES[1].words, t, {
-            fontFamily: 'Noto Sans Sinhala',
-            fontSize: 28,
-            wordSpacing: 8,
-            verticalPos: 70,
-            textColor: look.text,
-            activeColor: look.active,
-            bgColor: look.bg,
-            bgEnabled: look.pill,
-            bgRadius: 10,
-            glowEnabled: true,
-            glowIntensity: 16,
-            strokeWidth: 3,
-            behindPerson: false,
-            wordTiming: true,
-            customText: '',
-            customTextPos: 14,
-            soundFx: 'none',
-            musicTrack: 'none',
-            tilt: look.tilt,
-            anim: look.anim,
-          });
-        }
-      }
-    }, 50);
+      setActiveTickIdx((prev) => (prev + 1) % TIMING_WORDS.length);
+    }, 650);
 
     return () => clearInterval(timer);
   }, []);
@@ -161,120 +115,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
 
           {/* Right Column: Interactive Phone Mockup */}
-          <div className="lg:col-span-6 relative flex flex-col items-center">
-            <div className="relative w-full max-w-[440px] lg:max-w-[520px] flex flex-col items-center">
-              {/* Pick a look widget */}
-              <div className="w-full mb-4 lg:mb-0 lg:absolute lg:-left-10 lg:top-6 lg:w-44 z-20 glass rounded-2xl p-3 shadow-2xl">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-[11px] font-semibold text-zinc-400">Pick a look</span>
-                  <span className="text-[10px] text-[#c8f53b] font-mono">Preview</span>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {HERO_LOOK_IDS.map((id) => {
-                    const l = CAPTION_LOOKS.find((x) => x.id === id);
-                    if (!l) return null;
-                    const active = heroLookId === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setHeroLookId(id)}
-                        className={`px-2 py-1 rounded-full text-[11px] font-medium transition ${
-                          active
-                            ? 'bg-[#c8f53b] text-black font-bold'
-                            : 'bg-white/5 text-zinc-300 hover:bg-white/10'
-                        }`}
-                      >
-                        {l.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* 9:16 Phone Mockup */}
-              <div className="relative w-[250px] sm:w-[270px] aspect-[9/16] rounded-[42px] border-[6px] border-zinc-800 bg-zinc-950 shadow-[0_25px_70px_rgba(0,0,0,0.9)] overflow-hidden flex flex-col justify-between">
-                <div className="absolute top-2.5 left-1/2 -translate-x-1/2 w-24 h-5 bg-black rounded-full z-20 flex items-center justify-end px-2">
-                  <div className="w-2 h-2 rounded-full bg-zinc-800" />
-                </div>
-                <canvas
-                  ref={canvasRef}
-                  data-testid="hero-preview-canvas"
-                  width={360}
-                  height={640}
-                  className="w-full h-full object-cover"
-                />
-                <div className="absolute top-10 left-3 right-3 flex items-center justify-between gap-1 text-[10px] text-white/90 z-10 pointer-events-none">
-                  <span className="px-2 py-0.5 rounded-md bg-black/60 backdrop-blur font-medium truncate">
-                    @yourchannel
-                  </span>
-                  <span className="px-2 py-0.5 rounded-md bg-black/60 backdrop-blur text-zinc-300 whitespace-nowrap">
-                    New recipe · part 2
-                  </span>
-                </div>
-              </div>
-
-              {/* Word Timing + Waveform Card */}
-              <div className="w-full mt-4 lg:mt-0 lg:absolute lg:-right-10 lg:top-24 lg:w-48 z-20 glass rounded-2xl p-3.5 shadow-2xl">
-                <div className="flex items-center justify-between text-xs mb-1 gap-1">
-                  <span className="sinhala-text font-bold text-base text-white">
-                    {STRIP_WORDS[activeTickIdx % STRIP_WORDS.length]}
-                  </span>
-                  <span className="font-mono tabular-nums text-[10px] text-[#c8f53b]">
-                    0:07.06 → 0:07.58
-                  </span>
-                </div>
-                <div className="flex items-end gap-1 h-8 mt-2">
-                  {[1, 0.8, 0.6, 0.4, 0.85, 1, 0.5, 0.8, 0.6, 0.4, 0.8, 1].map(
-                    (hPct, idx) => (
-                      <div
-                        key={idx}
-                        className={`wave-bar w-1.5 rounded-full ${
-                          idx % 3 === 0 ? 'bg-zinc-600' : 'bg-[#c8f53b]'
-                        }`}
-                        style={{
-                          height: `${Math.round(hPct * 100)}%`,
-                          animationDelay: `${(idx * 0.08).toFixed(2)}s`,
-                        }}
-                      />
-                    )
-                  )}
-                </div>
-              </div>
-
-              {/* Singlish Card */}
-              <div className="hidden sm:block lg:absolute lg:-left-10 lg:bottom-24 lg:w-44 z-20 glass rounded-2xl p-3 shadow-2xl mt-3 lg:mt-0 w-full">
-                <div className="text-[11px] text-zinc-400 mb-1">Singlish typing</div>
-                <div className="flex items-center justify-between bg-black/50 rounded-xl px-3 py-2 border border-white/10">
-                  <span className="font-mono text-xs text-zinc-300">niyamai</span>
-                  <span className="text-zinc-500 text-xs">→</span>
-                  <span className="sinhala-text text-sm font-bold text-[#c8f53b]">නියමයි</span>
-                </div>
-              </div>
-
-              {/* Words Strip */}
-              <div className="w-full mt-3 lg:mt-0 lg:absolute lg:-bottom-6 lg:left-1/2 lg:-translate-x-1/2 lg:w-[112%] z-20 glass rounded-2xl p-2.5 shadow-2xl">
-                <div className="flex items-center justify-between text-[11px] text-zinc-400 px-1 mb-1.5">
-                  <span className="font-semibold text-zinc-200">Words</span>
-                  <span className="font-mono tabular-nums text-[#c8f53b]">00:07.3</span>
-                </div>
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                  {STRIP_WORDS.map((w, i) => (
-                    <span
-                      key={i}
-                      className={`px-2.5 py-1 rounded-lg text-xs sinhala-text whitespace-nowrap transition ${
-                        i === activeTickIdx % STRIP_WORDS.length
-                          ? 'bg-[#c8f53b] text-black font-bold'
-                          : 'bg-white/5 text-zinc-300'
-                      }`}
-                    >
-                      {w}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
+          <HeroPhonePreview />
         </div>
       </section>
 
@@ -333,48 +174,69 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
         <div className="relative w-full overflow-hidden">
           <div className="marquee-track gap-4 px-4">
-            {[...CAPTION_LOOKS.slice(0, 12), ...CAPTION_LOOKS.slice(0, 12)].map((l, idx) => (
-              <button
-                key={`${l.id}-${idx}`}
-                type="button"
-                onClick={() => onOpenSample('quick', l.id)}
-                className="w-44 sm:w-52 shrink-0 rounded-2xl glass p-3 text-left hover:border-[#c8f53b]/50 transition group"
-              >
-                <div className="aspect-[9/14] rounded-xl bg-gradient-to-br from-zinc-900 via-zinc-950 to-black border border-white/10 flex flex-col items-center justify-center p-3 relative overflow-hidden">
-                  <div
-                    className="absolute inset-0 opacity-25"
-                    style={{
-                      background: `radial-gradient(circle at 50% 35%, ${l.active}, transparent 70%)`,
-                    }}
-                  />
-                  <div
-                    className="relative z-10 text-center sinhala-text font-extrabold text-lg leading-snug"
-                    style={{ transform: `rotate(${l.tilt}deg)` }}
-                  >
-                    <span style={{ color: l.text }}>අද අපි </span>
-                    <span
-                      className="px-2 py-0.5 rounded-md inline-block"
+            {[...CAPTION_LOOKS.slice(0, 12), ...CAPTION_LOOKS.slice(0, 12)].map((l, idx) => {
+              const media = getLookDeckMedia(idx);
+              return (
+                <button
+                  key={`${l.id}-${idx}`}
+                  type="button"
+                  onClick={() => onOpenSample('quick', l.id)}
+                  className="w-44 sm:w-52 shrink-0 rounded-2xl glass p-3 text-left hover:border-[#c8f53b]/50 transition group"
+                >
+                  <div className="aspect-[9/14] rounded-xl bg-zinc-950 border border-white/10 flex flex-col items-center justify-end p-3 pb-4 relative overflow-hidden">
+                    <OptimizedImage
+                      asset={media}
+                      sizes="210px"
+                      className="absolute inset-0 w-full h-full transition-transform duration-500 group-hover:scale-105"
+                    />
+                    <div
+                      className="absolute inset-0"
                       style={{
-                        color: l.active,
-                        background: l.pill ? l.bg : 'transparent',
-                        textShadow: `0 0 14px ${l.glow}`,
+                        background:
+                          'linear-gradient(to top, rgba(6,7,9,0.92) 10%, rgba(6,7,9,0.4) 55%, rgba(6,7,9,0.12) 100%)',
                       }}
-                    >
-                      අලුත්
-                    </span>
-                    <span className="block mt-0.5" style={{ color: l.text }}>
-                      recipe එකක්
-                    </span>
+                    />
+                    <div
+                      className="absolute inset-0 opacity-25 mix-blend-screen"
+                      style={{
+                        background: `radial-gradient(circle at 50% 72%, ${l.active}, transparent 70%)`,
+                      }}
+                    />
+                    {(() => {
+                      const nonPillText =
+                        l.pill && /^#1[0-9a-f]{5}$/i.test(l.text) ? '#ffffff' : l.text;
+                      return (
+                        <div
+                          className="relative z-10 text-center sinhala-text font-extrabold text-lg leading-snug drop-shadow-[0_2px_10px_rgba(0,0,0,0.92)]"
+                          style={{ transform: `rotate(${l.tilt}deg)` }}
+                        >
+                          <span style={{ color: nonPillText }}>අද අපි </span>
+                          <span
+                            className="px-2 py-0.5 rounded-md inline-block"
+                            style={{
+                              color: l.active,
+                              background: l.pill ? l.bg : 'transparent',
+                              textShadow: l.pill ? 'none' : `0 0 14px ${l.glow}`,
+                            }}
+                          >
+                            අලුත්
+                          </span>
+                          <span className="block mt-0.5" style={{ color: nonPillText }}>
+                            recipe එකක්
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
-                </div>
-                <div className="mt-2.5 flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-white group-hover:text-[#c8f53b] transition truncate">
-                    {l.name}
-                  </span>
-                  <span className="text-[11px] text-zinc-400 shrink-0">{l.category}</span>
-                </div>
-              </button>
-            ))}
+                  <div className="mt-2.5 flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-white group-hover:text-[#c8f53b] transition truncate">
+                      {l.name}
+                    </span>
+                    <span className="text-[11px] text-zinc-400 shrink-0">{l.category}</span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </div>
       </section>
@@ -473,9 +335,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="glass rounded-3xl p-6 sm:p-8 flex flex-col justify-between hover:border-[#c8f53b]/40 transition">
             <div>
-              <div className="flex items-center justify-between mb-4">
-                <span className="text-xs font-semibold text-[#c8f53b]">Quick · Most people</span>
-                <Zap className="w-5 h-5 text-[#c8f53b]" />
+              <div className="relative aspect-[16/9] rounded-2xl overflow-hidden border border-white/10 mb-5 bg-zinc-950">
+                <OptimizedImage
+                  asset={SITE_MEDIA.liveVocal}
+                  sizes="(max-width: 768px) 92vw, 560px"
+                  className="w-full h-full"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
+                <div className="absolute bottom-3 left-3.5 right-3.5 flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[#c8f53b]">Quick · Most people</span>
+                  <Zap className="w-4 h-4 text-[#c8f53b]" />
+                </div>
               </div>
               <h3 className="text-xl font-bold mb-2">Done in a minute</h3>
               <p className="text-zinc-400 text-sm leading-relaxed">
@@ -494,9 +364,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
           <div className="glass rounded-3xl p-6 sm:p-8 flex flex-col justify-between hover:border-[#c8f53b]/40 transition">
             <div>
-              <div className="flex items-center justify-between mb-4">
-                <span className="text-xs font-semibold text-white">Studio · Full control</span>
-                <SlidersHorizontal className="w-5 h-5 text-[#c8f53b]" />
+              <div className="relative aspect-[16/9] rounded-2xl overflow-hidden border border-white/10 mb-5 bg-zinc-950">
+                <OptimizedImage
+                  asset={SITE_MEDIA.studioEditing}
+                  sizes="(max-width: 768px) 92vw, 560px"
+                  className="w-full h-full"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
+                <div className="absolute bottom-3 left-3.5 right-3.5 flex items-center justify-between text-xs">
+                  <span className="font-semibold text-white">Studio · Full control</span>
+                  <SlidersHorizontal className="w-4 h-4 text-[#c8f53b]" />
+                </div>
               </div>
               <h3 className="text-xl font-bold mb-2">Multi-track timeline</h3>
               <p className="text-zinc-400 text-sm leading-relaxed">
@@ -600,26 +478,39 @@ export const HomeView: React.FC<HomeViewProps> = ({
           {[
             {
               n: '1',
+              media: SITE_MEDIA.liveVocal,
               title: 'Speak live or upload media',
               desc: 'Use Live Transcribe with your mic in real time, drop in a video/audio file, or paste a script.',
             },
             {
               n: '2',
+              media: SITE_MEDIA.heroKitchen,
               title: 'Auto-timed Sinhala & English',
               desc: 'Capify writes Unicode Sinhala and mixed English words with start and end timestamps for every word.',
             },
             {
               n: '3',
+              media: SITE_MEDIA.studioEditing,
               title: 'Pick a look, export',
               desc: 'Fix words with Singlish typing, choose one of 20 styles, add sound FX, and download video or SRT.',
             },
           ].map((step) => (
-            <div key={step.n} className="glass rounded-3xl p-6 space-y-3">
-              <div className="w-9 h-9 rounded-full bg-[#c8f53b] text-black font-extrabold flex items-center justify-center">
-                {step.n}
+            <div key={step.n} className="glass rounded-3xl p-5 sm:p-6 space-y-4 overflow-hidden">
+              <div className="relative aspect-[16/9] rounded-2xl overflow-hidden border border-white/10 bg-zinc-950">
+                <OptimizedImage
+                  asset={step.media}
+                  sizes="(max-width: 768px) 92vw, 380px"
+                  className="w-full h-full"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
+                <div className="absolute bottom-2.5 left-3 w-8 h-8 rounded-full bg-[#c8f53b] text-black font-extrabold text-sm flex items-center justify-center shadow-lg">
+                  {step.n}
+                </div>
               </div>
-              <h3 className="text-lg font-bold">{step.title}</h3>
-              <p className="text-sm text-zinc-400">{step.desc}</p>
+              <div className="space-y-2">
+                <h3 className="text-lg font-bold">{step.title}</h3>
+                <p className="text-sm text-zinc-400">{step.desc}</p>
+              </div>
             </div>
           ))}
         </div>
@@ -660,28 +551,37 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
       {/* Final CTA */}
       <section className="max-w-5xl mx-auto px-4 sm:px-6 py-16 text-center">
-        <div className="glass rounded-3xl p-8 sm:p-14 border border-[#c8f53b]/25">
-          <h2 className="text-3xl sm:text-5xl font-extrabold tracking-tight">
-            Your next video, <span className="text-[#c8f53b]">captioned properly</span>
-          </h2>
-          <p className="text-zinc-400 mt-4 max-w-lg mx-auto text-sm sm:text-base">
-            Speak Sinhala live or drop in your clip and watch every word land in seconds.
-          </p>
-          <div className="mt-8 flex flex-col sm:flex-row justify-center gap-3">
-            <button
-              type="button"
-              onClick={() => onNavigate('live')}
-              className="px-7 py-3.5 rounded-full bg-[#c8f53b] text-black font-bold text-sm sm:text-base hover:brightness-105 transition lime-glow"
-            >
-              Start Live Transcribe
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenSample('quick')}
-              className="px-7 py-3.5 rounded-full glass hover:bg-white/10 text-white font-semibold text-sm sm:text-base transition"
-            >
-              Try the sample
-            </button>
+        <div className="glass rounded-3xl p-8 sm:p-14 border border-[#c8f53b]/25 relative overflow-hidden">
+          <OptimizedImage
+            asset={SITE_MEDIA.studioEditing}
+            decorative
+            sizes="(max-width: 1024px) 95vw, 960px"
+            className="absolute inset-0 w-full h-full opacity-25 pointer-events-none"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-black/70 via-black/75 to-black/90 pointer-events-none" />
+          <div className="relative z-10">
+            <h2 className="text-3xl sm:text-5xl font-extrabold tracking-tight">
+              Your next video, <span className="text-[#c8f53b]">captioned properly</span>
+            </h2>
+            <p className="text-zinc-300 mt-4 max-w-lg mx-auto text-sm sm:text-base">
+              Speak Sinhala live or drop in your clip and watch every word land in seconds.
+            </p>
+            <div className="mt-8 flex flex-col sm:flex-row justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => onNavigate('live')}
+                className="px-7 py-3.5 rounded-full bg-[#c8f53b] text-black font-bold text-sm sm:text-base hover:brightness-105 transition lime-glow"
+              >
+                Start Live Transcribe
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenSample('quick')}
+                className="px-7 py-3.5 rounded-full glass hover:bg-white/10 text-white font-semibold text-sm sm:text-base transition"
+              >
+                Try the sample
+              </button>
+            </div>
           </div>
         </div>
       </section>

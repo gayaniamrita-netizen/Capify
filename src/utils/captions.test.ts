@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   findActiveLineAndWord,
   splitLineAtWord,
@@ -19,6 +21,13 @@ import {
   formatMediaDuration,
 } from './captionProgress';
 import { isIOSUserAgent } from '../hooks/usePWAInstall';
+import { SITE_MEDIA, getLookDeckMedia } from '../constants/mediaAssets';
+import {
+  HERO_LOOK_PRESETS,
+  formatHeroClock,
+  formatHeroRangeTime,
+  getHeroPreviewState,
+} from './heroPreviewTimeline';
 import type { CaptionLine } from '../types/capify';
 
 const mockLines: CaptionLine[] = [
@@ -199,5 +208,36 @@ test('isIOSUserAgent detects iPhone/iPad Safari and excludes Android/Desktop', (
   assert.equal(isIOSUserAgent('Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)'), true);
   assert.equal(isIOSUserAgent('Mozilla/5.0 (Linux; Android 14; Pixel 8)'), false);
   assert.equal(isIOSUserAgent('Mozilla/5.0 (X11; Linux x86_64) Chrome/126.0.0.0'), false);
+});
+
+test('getHeroPreviewState progressively reveals words and formats exact timestamps', () => {
+  assert.equal(HERO_LOOK_PRESETS.length, 5);
+  assert.equal(formatHeroRangeTime(2.36), '0:02.36');
+  assert.equal(formatHeroClock(12.04), '00:12.0');
+
+  const s1 = getHeroPreviewState(0.6);
+  assert.equal(s1.activeWord.text, 'ආයුබෝවන්');
+  assert.equal(s1.visibleWords.length, 1);
+
+  const s2 = getHeroPreviewState(2.5);
+  assert.equal(s2.activeWord.text, 'අපි');
+  assert.equal(s2.visibleWords.map((w) => w.text).join(' '), 'අද අපි');
+  assert.equal(s2.stripActiveWordText, 'අපි');
+
+  const s3 = getHeroPreviewState(10.05);
+  assert.equal(s3.activeWord.text, 'කපාගමු');
+});
+
+test('SITE_MEDIA WebP and JPG fallback assets resolve to real files on disk', () => {
+  for (const asset of Object.values(SITE_MEDIA)) {
+    const webpPath = path.join(process.cwd(), asset.webp.replace(/^\//, ''));
+    const jpgPath = path.join(process.cwd(), asset.fallback.replace(/^\//, ''));
+    assert.ok(fs.existsSync(webpPath), `Missing WebP asset: ${asset.webp}`);
+    assert.ok(fs.existsSync(jpgPath), `Missing fallback JPG asset: ${asset.fallback}`);
+    assert.ok(asset.width > 0 && asset.height > 0);
+    assert.ok(asset.alt.length > 10);
+  }
+  assert.equal(getLookDeckMedia(0).id, SITE_MEDIA.heroKitchen.id);
+  assert.equal(getLookDeckMedia(4).id, SITE_MEDIA.heroKitchen.id);
 });
 
