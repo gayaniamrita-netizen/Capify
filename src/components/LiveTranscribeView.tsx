@@ -18,6 +18,7 @@ import { buildProviderRequestHeaders, getProviderMeta } from '../utils/aiProvide
 import { safeParseJsonResponse } from '../utils/api';
 import { computeRmsLevel, downsampleTo16kPCM, int16ToBase64 } from '../utils/audioResample';
 import { segmentsToCaptionLines } from '../utils/captions';
+import { estimateSpokenWordWeight } from '../utils/captionTiming';
 import { detectCyanRiseEmphasis } from '../utils/cyanRiseEngine';
 import { buildSubtitleFile, formatTime, transliterateSinglish } from '../utils/sinhala';
 import { OptimizedImage } from './OptimizedImage';
@@ -91,6 +92,7 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
   const rafRef = useRef<number | null>(null);
   const timerRef = useRef<number | null>(null);
   const startTimeRef = useRef<number>(0);
+  const utteranceStartSecRef = useRef<number | null>(null);
   const recordingFlagRef = useRef(false);
   const chunkTimerRef = useRef<number | null>(null);
   const languageModeRef = useRef(languageMode);
@@ -103,6 +105,12 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
       stopAllCapture();
     };
   }, []);
+
+  const markSpeechOnset = (offsetBackSec = 0.08) => {
+    if (utteranceStartSecRef.current !== null || startTimeRef.current <= 0) return;
+    const nowSec = Math.max(0, (performance.now() - startTimeRef.current) / 1000 - offsetBackSec);
+    utteranceStartSecRef.current = Number(nowSec.toFixed(2));
+  };
 
   const drawWaveform = () => {
     const canvas = waveCanvasRef.current;
@@ -149,12 +157,27 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
     translation?: string
   ) => {
     const cleaned = normalizeSinhalaText(text).trim();
-    if (!cleaned) return;
+    if (!cleaned) {
+      utteranceStartSecRef.current = null;
+      return;
+    }
     const nowSec = Math.max(0.2, (performance.now() - startTimeRef.current) / 1000);
+    const words = cleaned.split(/\s+/).filter(Boolean);
+    const totalWeight = words.reduce((acc, w) => acc + estimateSpokenWordWeight(w), 0);
+    const estDur = Math.max(0.5, Math.min(6.5, totalWeight * 0.24));
+    const observedOnset = utteranceStartSecRef.current;
+    utteranceStartSecRef.current = null;
+
     setSegments((prev) => {
       const prevEnd = prev.length ? prev[prev.length - 1].endSec : 0;
-      const startSec = Number(Math.max(prevEnd, nowSec - 2.4).toFixed(2));
-      const endSec = Number(Math.max(startSec + 0.6, nowSec).toFixed(2));
+      const candidateStart =
+        observedOnset !== null
+          ? Math.max(observedOnset, nowSec - Math.max(estDur * 1.45, 3.2))
+          : nowSec - estDur;
+      const startSec = Number(
+        Math.max(prevEnd, Math.min(nowSec - 0.35, candidateStart)).toFixed(2)
+      );
+      const endSec = Number(Math.max(startSec + 0.45, nowSec).toFixed(2));
       return [
         ...prev,
         {
@@ -221,6 +244,7 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
+    utteranceStartSecRef.current = null;
     setInterimText('');
     setStatusText('Stopped');
   };
@@ -268,7 +292,9 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
         if (msg.type === 'ready') {
           setStatusText('Listening live (Sinhala + English)');
         } else if (msg.type === 'interim') {
-          setInterimText(normalizeSinhalaText(msg.text || ''));
+          const cleanInterim = normalizeSinhalaText(msg.text || '');
+          if (cleanInterim.trim()) markSpeechOnset(0.18);
+          setInterimText(cleanInterim);
         } else if (msg.type === 'final') {
           setInterimText('');
           appendFinalSegment(normalizeSinhalaText(msg.text || ''), 'gemini-live');
@@ -294,7 +320,11 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
     processor.onaudioprocess = (ev) => {
       if (!recordingFlagRef.current) return;
       const input = ev.inputBuffer.getChannelData(0);
-      setMicLevel(computeRmsLevel(input));
+      const rmsLvl = computeRmsLevel(input);
+      setMicLevel(rmsLvl);
+      if (rmsLvl > 0.08) {
+        markSpeechOnset(0.05);
+      }
       if (ws.readyState === WebSocket.OPEN) {
         const pcm16k = downsampleTo16kPCM(input, audioCtx.sampleRate, 16000);
         const b64 = int16ToBase64(pcm16k);
@@ -398,6 +428,7 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
         if (res.isFinal) {
           appendFinalSegment(transcript, 'browser-speech');
         } else {
+          if (transcript.trim()) markSpeechOnset(0.18);
           interim += transcript;
         }
       }

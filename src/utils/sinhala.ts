@@ -2,6 +2,10 @@ import {
   normalizeSinhalaText,
   normalizeSinhalaWordTokens,
 } from '../../shared/sinhalaNormalizer';
+import {
+  distributeWeightedWordTimes,
+  estimateSpokenWordWeight,
+} from '../../shared/timingNormalize';
 import type { CaptionLine } from '../types/capify';
 
 export const SINGLISH_DICT: Record<string, string[]> = {
@@ -333,9 +337,10 @@ export function parseScriptOrSubtitles(
 
   const parsedLines: CaptionLine[] = [];
   let match: RegExpExecArray | null;
+  let prevCueEnd = 0;
   while ((match = cueRegex.exec(cleanedVtt)) !== null) {
-    const start = parseTimestampToSeconds(match[1]);
-    const end = Math.max(start + 0.2, parseTimestampToSeconds(match[2]));
+    const start = Math.max(prevCueEnd, parseTimestampToSeconds(match[1]));
+    const end = Math.max(start + 0.25, parseTimestampToSeconds(match[2]));
     const txt = normalizeSinhalaText(
       match[3]
         .replace(/<[^>]+>/g, '')
@@ -349,48 +354,66 @@ export function parseScriptOrSubtitles(
         .map((w) => ({ text: w }))
     ).map((w) => w.text);
     if (!ws.length) continue;
-    const step = (end - start) / ws.length;
+
+    const timedWords = distributeWeightedWordTimes(
+      ws.map((text) => ({ text })),
+      start,
+      end
+    );
+    prevCueEnd = timedWords[timedWords.length - 1].end;
+
     parsedLines.push({
       id: `l_${parsedLines.length + 1}`,
       behindPerson: false,
       muted: false,
-      words: ws.map((w, idx) => ({
-        text: w,
-        start: Number((start + idx * step).toFixed(2)),
-        end: Number((start + (idx + 1) * step).toFixed(2)),
-      })),
+      words: timedWords,
     });
   }
   if (parsedLines.length > 0) return parsedLines;
 
-  const tokens = normalizeSinhalaWordTokens(
-    normalizeSinhalaText(trimmed)
-      .replace(/\n+/g, ' ')
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((w) => ({ text: w }))
-  ).map((w) => w.text);
+  // Preserve explicit line breaks and natural sentence boundaries in plain scripts
+  const rawParagraphLines = normalizeSinhalaText(trimmed)
+    .split(/\r?\n+|(?<=[.!?।])\s+/)
+    .map((segment) => segment.trim())
+    .filter(Boolean);
+
   let cursor = 0.25;
   const safeWpl = Math.max(1, wordsPerLine);
-  for (let i = 0; i < tokens.length; i += safeWpl) {
-    const chunk = tokens.slice(i, i + safeWpl);
-    const words = chunk.map((w) => {
-      const dur = Math.max(0.24, pace * (0.8 + Math.min(w.length, 10) * 0.04));
-      const obj = {
-        text: w,
-        start: Number(cursor.toFixed(2)),
-        end: Number((cursor + dur).toFixed(2)),
-      };
-      cursor += dur + 0.04;
-      return obj;
-    });
-    cursor += 0.18;
-    parsedLines.push({
-      id: `l_${parsedLines.length + 1}`,
-      behindPerson: false,
-      muted: false,
-      words,
-    });
+
+  for (const segmentText of rawParagraphLines) {
+    const tokens = normalizeSinhalaWordTokens(
+      segmentText
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((w) => ({ text: w }))
+    ).map((w) => w.text);
+    if (!tokens.length) continue;
+
+    for (let i = 0; i < tokens.length; i += safeWpl) {
+      const chunk = tokens.slice(i, i + safeWpl);
+      const words = chunk.map((w, idx) => {
+        const sylWeight = estimateSpokenWordWeight(w);
+        const dur = Math.max(0.2, Math.min(1.35, pace * 0.62 * sylWeight));
+        const obj = {
+          text: w,
+          start: Number(cursor.toFixed(2)),
+          end: Number((cursor + dur).toFixed(2)),
+        };
+        const gap = idx === chunk.length - 1 ? 0 : 0.03;
+        cursor += dur + gap;
+        return obj;
+      });
+      const lastWordText = chunk[chunk.length - 1] || '';
+      const isSentenceEnd = /[.!?।]$/.test(lastWordText);
+      cursor += isSentenceEnd ? 0.34 : 0.18;
+
+      parsedLines.push({
+        id: `l_${parsedLines.length + 1}`,
+        behindPerson: false,
+        muted: false,
+        words,
+      });
+    }
   }
   return parsedLines;
 }

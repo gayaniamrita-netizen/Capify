@@ -3,24 +3,101 @@ import {
   normalizeSinhalaText,
   normalizeSinhalaWordTokens,
 } from '../../shared/sinhalaNormalizer';
+import {
+  distributeWeightedWordTimes,
+  estimateSpokenWordWeight,
+} from '../../shared/timingNormalize';
 import type { CaptionLine, CaptionWord, TranscriptSegment } from '../types/capify';
+
+/**
+ * Resolves the index of the single currently active caption line at `time`,
+ * yielding immediately when the next line starts (preventing the +0.15s tail from delaying line N+1).
+ */
+export function findActiveCaptionLineIndex(
+  lines: CaptionLine[],
+  time: number
+): number {
+  if (!lines.length) return -1;
+
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (!l.words.length) continue;
+    const start = l.words[0].start;
+    const end = l.words[l.words.length - 1].end;
+    let nextStart: number | undefined;
+    for (let j = i + 1; j < lines.length; j++) {
+      if (lines[j].words.length > 0) {
+        nextStart = lines[j].words[0].start;
+        break;
+      }
+    }
+    const tailEnd = end + 0.15;
+    const effectiveEnd = nextStart !== undefined ? Math.min(tailEnd, nextStart) : tailEnd;
+    if (nextStart !== undefined) {
+      if (time >= start && time < nextStart && time <= effectiveEnd) {
+        return i;
+      }
+    } else if (time >= start && time <= effectiveEnd) {
+      return i;
+    }
+  }
+
+  // Fallback for intentionally overlapping lines: prefer the latest line covering `time`
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i];
+    if (!l.words.length) continue;
+    const start = l.words[0].start;
+    const end = l.words[l.words.length - 1].end;
+    if (time >= start && time <= end + 0.15) {
+      return i;
+    }
+  }
+
+  return -1;
+}
+
+/**
+ * Resolves the single active word index within a line at `time`.
+ * Uses exclusive upper bounds at adjacent boundaries so two words never highlight at once,
+ * and smoothly bridges tiny (<=0.18s) intra-line breath gaps without blank flickers.
+ */
+export function resolveActiveWordIndexInLine(
+  words: CaptionWord[],
+  time: number
+): number {
+  if (!words.length) return -1;
+
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const isLast = i === words.length - 1;
+    if (isLast) {
+      if (time >= w.start && time <= w.end + 0.08) {
+        return i;
+      }
+    } else {
+      const nextStart = words[i + 1].start;
+      const upper = Math.min(w.end, nextStart);
+      if (time >= w.start && time < upper) {
+        return i;
+      }
+      // Hold previous word across tiny intra-line micro-gaps (<= 0.18s) before next word begins
+      if (nextStart > w.end && nextStart - w.end <= 0.18 && time >= w.end && time < nextStart) {
+        return i;
+      }
+    }
+  }
+
+  return -1;
+}
 
 export function findActiveLineAndWord(
   lines: CaptionLine[],
   time: number
 ): { line: CaptionLine | null; wordIndex: number } {
-  const activeLine =
-    lines.find((l) => {
-      if (!l.words.length) return false;
-      const start = l.words[0].start;
-      const end = l.words[l.words.length - 1].end;
-      return time >= start && time <= end + 0.15;
-    }) ?? null;
-
-  if (!activeLine) return { line: null, wordIndex: -1 };
-  const wordIndex = activeLine.words.findIndex(
-    (w) => time >= w.start && time <= w.end
-  );
+  const lineIdx = findActiveCaptionLineIndex(lines, time);
+  if (lineIdx < 0) return { line: null, wordIndex: -1 };
+  const activeLine = lines[lineIdx];
+  const wordIndex = resolveActiveWordIndexInLine(activeLine.words, time);
   return { line: activeLine, wordIndex };
 }
 
@@ -121,26 +198,26 @@ export function transcriptTextToLines(
     .map((w) => w.text)
     .filter(Boolean);
   if (!tokens.length) return [];
-  const safeStart = Math.max(0, startSec);
-  const safeEnd = Math.max(safeStart + tokens.length * 0.28, endSec);
-  const step = (safeEnd - safeStart) / tokens.length;
+
+  const safeStart = Math.max(0, Number.isFinite(startSec) ? startSec : 0);
+  const totalWeight = tokens.reduce((acc, t) => acc + estimateSpokenWordWeight(t), 0) || tokens.length;
+  const minDur = Math.max(0.25, totalWeight * 0.22);
+  const safeEnd = Math.max(safeStart + minDur, Number.isFinite(endSec) ? endSec : safeStart + minDur);
+
+  const weightedWords = distributeWeightedWordTimes(
+    tokens.map((t) => ({ text: t })),
+    safeStart,
+    safeEnd
+  );
 
   const lines: CaptionLine[] = [];
-  for (let i = 0; i < tokens.length; i += wordsPerLine) {
-    const chunk = tokens.slice(i, i + wordsPerLine);
-    const words: CaptionWord[] = chunk.map((w, j) => {
-      const globalIdx = i + j;
-      return {
-        text: w,
-        start: Number((safeStart + globalIdx * step).toFixed(2)),
-        end: Number((safeStart + (globalIdx + 1) * step).toFixed(2)),
-      };
-    });
+  for (let i = 0; i < weightedWords.length; i += wordsPerLine) {
+    const chunk: CaptionWord[] = weightedWords.slice(i, i + wordsPerLine);
     lines.push({
       id: `l_live_${lines.length + 1}_${Math.floor(safeStart * 100)}`,
       behindPerson: false,
       muted: false,
-      words,
+      words: chunk,
     });
   }
   return lines;
@@ -152,14 +229,22 @@ export function segmentsToCaptionLines(
 ): CaptionLine[] {
   const finals = segments.filter((s) => s.text.trim().length > 0);
   const lines: CaptionLine[] = [];
+  let prevEnd = 0;
   finals.forEach((seg) => {
+    const clampedStart = Math.max(prevEnd, Math.max(0, seg.startSec));
+    const segDur = Math.max(0.35, seg.endSec - seg.startSec);
+    const clampedEnd = Math.max(clampedStart + segDur, seg.endSec);
     const segLines = transcriptTextToLines(
       seg.text,
-      seg.startSec,
-      seg.endSec,
+      clampedStart,
+      clampedEnd,
       wordsPerLine
     );
-    lines.push(...segLines);
+    if (segLines.length > 0) {
+      const lastWord = segLines[segLines.length - 1].words.slice(-1)[0];
+      if (lastWord) prevEnd = lastWord.end;
+      lines.push(...segLines);
+    }
   });
   return lines;
 }
@@ -229,19 +314,21 @@ export function reconcileCaptionLineText(
   }
 
   const lineStart = line.words[0].start;
-  const lineEnd = Math.max(lineStart + newTokens.length * 0.16, line.words[line.words.length - 1].end);
-  const span = Math.max(0.25, lineEnd - lineStart);
-  const step = span / newTokens.length;
-
-  return {
-    ...line,
-    words: newTokens.map((tok, idx) => {
+  const lineEnd = Math.max(
+    lineStart + newTokens.length * 0.14,
+    line.words[line.words.length - 1].end
+  );
+  const distributed = distributeWeightedWordTimes(
+    newTokens.map((tok, idx) => {
       const matchedOld =
-        line.words[Math.min(line.words.length - 1, Math.floor((idx / newTokens.length) * line.words.length))];
+        line.words[
+          Math.min(
+            line.words.length - 1,
+            Math.floor((idx / newTokens.length) * line.words.length)
+          )
+        ];
       return {
         text: tok,
-        start: Number((lineStart + idx * step).toFixed(2)),
-        end: Number((lineStart + (idx + 1) * step).toFixed(2)),
         isBigWord: matchedOld?.isBigWord,
         emphasized: matchedOld?.emphasized,
         emphasisScore: matchedOld?.emphasisScore,
@@ -251,6 +338,13 @@ export function reconcileCaptionLineText(
         voiceEnergyDb: matchedOld?.voiceEnergyDb,
       };
     }),
+    lineStart,
+    lineEnd
+  );
+
+  return {
+    ...line,
+    words: distributed,
   };
 }
 

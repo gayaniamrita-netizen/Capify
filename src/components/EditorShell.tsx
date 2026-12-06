@@ -52,8 +52,13 @@ import {
   normalizeCaptionLines,
   nudgeWordTiming,
   reconcileCaptionLineText,
+  resolveActiveWordIndexInLine,
   splitLineAtWord,
 } from '../utils/captions';
+import {
+  alignCaptionLinesToAudioPcm,
+  retimeCaptionLinesByWeight,
+} from '../utils/captionTiming';
 import { extractMonoPcmFromUrl } from '../utils/audioResample';
 import {
   analyzeAudioPcmForWords,
@@ -182,9 +187,12 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   const [isDraggingCaption, setIsDraggingCaption] = useState(false);
 
   const [playing, setPlaying] = useState(false);
-  const [currentTime, setCurrentTime] = useState(
-    () => (project.lines[0]?.words[0]?.start ?? 0) + 0.2
-  );
+  const [currentTime, setCurrentTime] = useState(() => {
+    const firstWord = project.lines[0]?.words[0];
+    if (!firstWord) return 0;
+    const quarterDur = Math.max(0.01, (firstWord.end - firstWord.start) * 0.25);
+    return Number((firstWord.start + Math.min(0.05, quarterDur)).toFixed(2));
+  });
   const [duration, setDuration] = useState(() =>
     computeProjectDuration(project.lines, mediaPreview?.durationSec || 0)
   );
@@ -196,6 +204,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   const [translatingLayer, setTranslatingLayer] = useState(false);
   const [fixingSinhala, setFixingSinhala] = useState(false);
   const [analyzingVoice, setAnalyzingVoice] = useState(false);
+  const [syncingTiming, setSyncingTiming] = useState(false);
 
   const [history, setHistory] = useState<CaptionLine[][]>([project.lines]);
   const [historyIdx, setHistoryIdx] = useState(0);
@@ -497,8 +506,15 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   const stepWord = (dir: -1 | 1) => {
     const all = project.lines.flatMap((l) => l.words);
     if (!all.length) return;
-    let idx = all.findIndex((w) => currentTime >= w.start && currentTime <= w.end);
-    if (idx < 0) idx = 0;
+    let idx = resolveActiveWordIndexInLine(all, currentTime);
+    if (idx < 0) {
+      const nextUpcoming = all.findIndex((w) => w.start > currentTime);
+      if (nextUpcoming >= 0) {
+        idx = dir > 0 ? nextUpcoming - 1 : nextUpcoming;
+      } else {
+        idx = all.length - 1;
+      }
+    }
     const target = Math.max(0, Math.min(all.length - 1, idx + dir));
     seekTo(all[target].start + 0.01);
   };
@@ -725,6 +741,54 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     onToast(`Shifted line ${deltaSec > 0 ? '+0.1s' : '-0.1s'}`);
   };
 
+  const handleAutoSyncTiming = async () => {
+    if (!project.lines.length || syncingTiming) return;
+    setSyncingTiming(true);
+    try {
+      const activeProj = projectRef.current;
+      let synced = activeProj.lines;
+      let usedAudio = false;
+
+      if (videoUrl) {
+        const pcm = await extractMonoPcmFromUrl(videoUrl);
+        if (pcm && pcm.samples.length > 0) {
+          synced = alignCaptionLinesToAudioPcm(
+            activeProj.lines,
+            pcm.samples,
+            pcm.sampleRate,
+            duration
+          );
+          if (activeProj.lookId === 'cyan-rise') {
+            synced = detectCyanRiseEmphasis(
+              analyzeAudioPcmForWords(pcm.samples, pcm.sampleRate, synced),
+              activeProj.style.cyanRiseSensitivity ?? 'balanced'
+            );
+          }
+          usedAudio = true;
+        }
+      }
+
+      if (!usedAudio) {
+        synced = retimeCaptionLinesByWeight(activeProj.lines, 0);
+      }
+
+      if (projectRef.current.id !== activeProj.id) return;
+      commitLines(synced);
+      onToast(
+        usedAudio
+          ? 'Aligned caption timing to audio waveform'
+          : 'Re-balanced caption timing by Sinhala syllable weight'
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'Could not auto-sync caption timing',
+        'error'
+      );
+    } finally {
+      setSyncingTiming(false);
+    }
+  };
+
   const handleCopySelectedLine = () => {
     const target = project.lines.find((l) => l.id === selectedLineId);
     if (!target) return;
@@ -753,7 +817,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       onToast('Need at least 2 words to split', 'error');
       return;
     }
-    const idx = line.words.findIndex((w) => time >= w.start && time <= w.end);
+    const idx = resolveActiveWordIndexInLine(line.words, time);
     const splitAt = idx > 0 ? idx : Math.ceil(line.words.length / 2);
     const next = splitLineAtWord(project.lines, lineId, splitAt);
     if (next.length > project.lines.length) {
@@ -1056,6 +1120,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({
           onReflowLines={handleReflowLines}
           onRemoveFillerWords={handleRemoveFillerWords}
           onShiftSelectedLine={handleShiftSelectedLine}
+          onAutoSyncTiming={() => void handleAutoSyncTiming()}
+          syncingTiming={syncingTiming}
+          hasMediaTrack={Boolean(videoUrl)}
           onSavePreset={handleSaveCustomPreset}
         />
       );

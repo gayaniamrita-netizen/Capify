@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Cloud, Film, Pause, Play, Trash2 } from 'lucide-react';
 import { normalizeSinhalaText } from '../../shared/sinhalaNormalizer';
+import { DEFAULT_SAMPLE_PROJECT_NAME } from '../constants/looks';
 import { SITE_MEDIA } from '../constants/mediaAssets';
 import { computeProjectDuration } from '../utils/captions';
 import { loadProjectMedia, type ProjectMediaPreview } from '../utils/projectMediaStore';
@@ -160,7 +161,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     alt={`${p.name} video preview`}
                     className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
                   />
-                ) : p.name === 'Gameza demo' ? (
+                ) : p.name === DEFAULT_SAMPLE_PROJECT_NAME ? (
                   <img
                     src={SITE_MEDIA.heroKitchen.webp}
                     alt={p.name}

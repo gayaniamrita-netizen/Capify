@@ -2,6 +2,10 @@ import {
   normalizeSinhalaText,
   normalizeSinhalaWordTokens,
 } from './sinhalaNormalizer';
+import {
+  distributeWeightedWordTimes,
+  repairAndSplitParsedSegments,
+} from './timingNormalize';
 
 export type ProviderId =
   | 'capify-gemini'
@@ -161,13 +165,18 @@ export function parseTimestampedTranscript(
   }
 
   if (matched.length > 0) {
+    const maxEnd = Number.isFinite(totalDurationSec) && totalDurationSec > 0.3
+      ? totalDurationSec
+      : Infinity;
     return matched.map((item, idx) => {
+      const clampedStart = Math.min(maxEnd === Infinity ? item.start : Math.max(0, maxEnd - 0.25), Math.max(0, item.start));
       const nextStart =
         matched[idx + 1]?.start ??
-        Math.max(item.start + 2.2, totalDurationSec || item.start + 2.5);
+        Math.max(clampedStart + 2.0, totalDurationSec || clampedStart + 2.4);
+      const clampedEnd = Math.min(maxEnd, Math.max(clampedStart + 0.3, nextStart));
       return {
-        startSec: Number(item.start.toFixed(2)),
-        endSec: Number(Math.max(item.start + 0.6, nextStart).toFixed(2)),
+        startSec: Number(clampedStart.toFixed(2)),
+        endSec: Number(clampedEnd.toFixed(2)),
         text: item.text,
       };
     });
@@ -364,31 +373,24 @@ function reconcileSegmentWithRepairedText(
     segStart + newTokens.length * 0.14,
     seg.words[seg.words.length - 1]?.end ?? seg.endSec
   );
-  const totalSpan = Math.max(0.3, segEnd - segStart);
-  const totalWeight = newTokens.reduce((sum, tk) => sum + Math.max(2, tk.length), 0) || 1;
-  let cursor = segStart;
-
-  const redistributed: ParsedWord[] = newTokens.map((tk, idx) => {
-    const share = (Math.max(2, tk.length) / totalWeight) * totalSpan;
-    const st = Number(cursor.toFixed(2));
-    const en =
-      idx === newTokens.length - 1
-        ? Number(segEnd.toFixed(2))
-        : Number(Math.min(segEnd, cursor + share).toFixed(2));
-    cursor += share;
-    const matchedPrev = seg.words?.[Math.min(idx, (seg.words?.length || 1) - 1)];
-    return {
-      text: tk,
-      start: st,
-      end: Math.max(Number((st + 0.1).toFixed(2)), en),
-      ...(matchedPrev?.emphasized ? { emphasized: true, emphasisReason: matchedPrev.emphasisReason } : {}),
-    };
-  });
+  const weighted = distributeWeightedWordTimes(
+    newTokens.map((tk, idx) => {
+      const matchedPrev = seg.words?.[Math.min(idx, (seg.words?.length || 1) - 1)];
+      return {
+        text: tk,
+        ...(matchedPrev?.emphasized
+          ? { emphasized: true, emphasisReason: matchedPrev.emphasisReason }
+          : {}),
+      };
+    }),
+    segStart,
+    segEnd
+  );
 
   return {
     ...seg,
     text: joined,
-    words: redistributed,
+    words: weighted,
   };
 }
 
@@ -461,38 +463,47 @@ async function transcribeWithOpenAiStyle(
         }))
     );
     if (cleanWords.length > 0) {
-      const segments: ParsedSegment[] = [];
-      for (let i = 0; i < cleanWords.length; i += 4) {
-        const chunk = cleanWords.slice(i, i + 4);
-        const startSec = chunk[0].start ?? 0;
-        const endSec = Math.max(startSec + 0.4, chunk[chunk.length - 1].end ?? startSec + 1.2);
-        segments.push({
-          startSec,
-          endSec,
-          text: chunk.map((w) => w.text).join(' '),
-          words: chunk,
-        });
-      }
+      const segments = repairAndSplitParsedSegments(
+        [
+          {
+            startSec: cleanWords[0].start ?? 0,
+            endSec: cleanWords[cleanWords.length - 1].end ?? 1.2,
+            text: cleanWords.map((w) => w.text).join(' '),
+            words: cleanWords,
+          },
+        ],
+        durationSec,
+        4,
+        0.4
+      );
       return { transcript: text || segments.map((s) => s.text).join(' '), segments };
     }
   }
 
   if (Array.isArray(data.segments) && data.segments.length > 0) {
-    const segments: ParsedSegment[] = normalizeParsedSegments(
-      data.segments
-        .map((s) => ({
-          startSec: Number((s.start ?? 0).toFixed(2)),
-          endSec: Number(Math.max((s.start ?? 0) + 0.4, s.end ?? (s.start ?? 0) + 1.5).toFixed(2)),
-          text: normalizeSinhalaText((s.text || '').trim()),
-        }))
-        .filter((s) => s.text.length > 0)
+    const segments: ParsedSegment[] = repairAndSplitParsedSegments(
+      normalizeParsedSegments(
+        data.segments
+          .map((s) => ({
+            startSec: Number((s.start ?? 0).toFixed(2)),
+            endSec: Number(Math.max((s.start ?? 0) + 0.35, s.end ?? (s.start ?? 0) + 1.5).toFixed(2)),
+            text: normalizeSinhalaText((s.text || '').trim()),
+          }))
+          .filter((s) => s.text.length > 0)
+      ),
+      durationSec
     );
     return { transcript: text, segments };
   }
 
   return {
     transcript: text,
-    segments: isChunk ? [] : normalizeParsedSegments(parseTimestampedTranscript(text, durationSec)),
+    segments: isChunk
+      ? []
+      : repairAndSplitParsedSegments(
+          normalizeParsedSegments(parseTimestampedTranscript(text, durationSec)),
+          durationSec
+        ),
   };
 }
 
@@ -554,26 +565,28 @@ async function transcribeWithElevenLabs(
   if (!spokenWords.length) {
     return {
       transcript,
-      segments: normalizeParsedSegments(parseTimestampedTranscript(transcript, durationSec)),
+      segments: repairAndSplitParsedSegments(
+        normalizeParsedSegments(parseTimestampedTranscript(transcript, durationSec)),
+        durationSec
+      ),
     };
   }
 
-  const segments: ParsedSegment[] = [];
-  for (let i = 0; i < spokenWords.length; i += 4) {
-    const chunk = spokenWords.slice(i, i + 4);
-    const startSec = Number((chunk[0].start ?? 0).toFixed(2));
-    const endSec = Number(
-      Math.max(startSec + 0.45, chunk[chunk.length - 1].end ?? startSec + 1.4).toFixed(2)
-    );
-    segments.push({
-      startSec,
-      endSec,
-      text: chunk.map((w) => w.text).join(' '),
-      words: chunk,
-    });
-  }
+  const segments = repairAndSplitParsedSegments(
+    normalizeParsedSegments([
+      {
+        startSec: spokenWords[0].start ?? 0,
+        endSec: spokenWords[spokenWords.length - 1].end ?? durationSec,
+        text: spokenWords.map((w) => w.text).join(' '),
+        words: spokenWords,
+      },
+    ]),
+    durationSec,
+    4,
+    0.4
+  );
 
-  return { transcript, segments: normalizeParsedSegments(segments) };
+  return { transcript, segments };
 }
 
 async function translateStringsWithChat(
@@ -806,16 +819,22 @@ export async function runTranscribeAudio(
       ? ['gemini-4-hydrogen', 'gemini-3.5-transcribe']
       : [preferred, 'gemini-4-hydrogen', 'gemini-3.5-transcribe'];
 
+    const durationHint =
+      Number.isFinite(durationSec) && durationSec > 0
+        ? `Total audio duration is ${durationSec.toFixed(2)} seconds. All start/end values MUST be decimal seconds in [0, ${durationSec.toFixed(2)}] and strictly non-overlapping (word[i+1].start >= word[i].end).`
+        : `All start/end values MUST be decimal seconds starting from 0.00 and strictly non-overlapping.`;
+
     const sinhalaAccuracyRules =
-      `Strict Sinhala Unicode & spelling rules: ` +
+      `Strict Sinhala Unicode & timing rules: ` +
       `Write genuine, grammatically accurate Sri Lankan spoken Sinhala in canonical NFC Unicode (e.g. "කොහේද", "ගියේ", "ඕනෑ", "ඔයාලට", "කියලා", "කරන්න"). ` +
       `NEVER output broken syllable fragments, orphan vowel signs, dotted circles (◌), vowel marks after independent vowels (like "ඕාක"), or stacked vowel marks (like "හ්ේද" or "හෙේද"). ` +
-      `Every entry in words[] MUST be a complete spoken word—never split a Sinhala word across two array items.`;
+      `Every entry in words[] MUST be a complete spoken word—never split a Sinhala word across two array items. ` +
+      `${durationHint} Split into a new caption segment whenever there is a pause >= 0.40s, never spanning silence gaps inside a caption line, and align each word's start/end to exact spoken onset and offset.`;
 
     const promptByMode =
       languageMode === 'sinhala'
-        ? `Transcribe this Sri Lankan Sinhala audio verbatim in canonical Unicode Sinhala script (සිංහල) as natural short caption phrases (2 to 5 words per segment). ${sinhalaAccuracyRules} For every word include accurate start and end timestamps in seconds, and set emphasized=true ONLY when the speaker actually raises pitch, volume, vocal stress, or emotional intensity on that specific word (never emphasize an entire phrase or every word).`
-        : `Transcribe this Sri Lankan audio verbatim. Keep Sinhala words in accurate Unicode Sinhala script (සිංහල) and English loanwords in standard English script (e.g. recipe, video, TikTok, camera). Group into natural short caption phrases (2 to 5 words per segment). ${sinhalaAccuracyRules} For every word provide accurate start and end timestamps in seconds, and set emphasized=true ONLY when acoustic prosody shows genuine vocal stress (high pitch, louder volume, dramatic delivery, or key stressed word—never highlight entire sentences).`;
+        ? `Transcribe this Sri Lankan Sinhala audio verbatim in canonical Unicode Sinhala script (සිංහල) as natural short caption phrases (2 to 4 words per segment). ${sinhalaAccuracyRules} Set emphasized=true ONLY when the speaker raises pitch, volume, vocal stress, or emotional intensity on that specific word (never emphasize an entire phrase or every word).`
+        : `Transcribe this Sri Lankan audio verbatim. Keep Sinhala words in accurate Unicode Sinhala script (සිංහල) and English loanwords in standard English script (e.g. recipe, video, TikTok, camera). Group into natural short caption phrases (2 to 4 words per segment). ${sinhalaAccuracyRules} Set emphasized=true ONLY when acoustic prosody shows genuine vocal stress (high pitch, louder volume, dramatic delivery, or key stressed word—never highlight entire sentences).`;
 
     let segments: ParsedSegment[] = [];
     let transcript = '';
@@ -942,7 +961,12 @@ export async function runTranscribeAudio(
       segments = normalizeParsedSegments(parseTimestampedTranscript(transcript, durationSec));
     }
 
-    segments = await applySinhalaProofreadToSegments(cfg, segments);
+    segments = repairAndSplitParsedSegments(
+      await applySinhalaProofreadToSegments(cfg, segments),
+      durationSec,
+      4,
+      0.4
+    );
     transcript = segments.map((s) => s.text).join(' ') || transcript;
 
     if (languageMode === 'translate' && segments.length > 0) {
@@ -993,7 +1017,12 @@ export async function runTranscribeAudio(
       languageMode,
       false
     );
-    result.segments = await applySinhalaProofreadToSegments(cfg, result.segments);
+    result.segments = repairAndSplitParsedSegments(
+      await applySinhalaProofreadToSegments(cfg, result.segments),
+      durationSec,
+      4,
+      0.4
+    );
     result.transcript = result.segments.map((s) => s.text).join(' ') || result.transcript;
     if (languageMode === 'translate' && result.segments.length > 0) {
       try {
@@ -1025,7 +1054,12 @@ export async function runTranscribeAudio(
       languageMode,
       false
     );
-    result.segments = await applySinhalaProofreadToSegments(cfg, result.segments);
+    result.segments = repairAndSplitParsedSegments(
+      await applySinhalaProofreadToSegments(cfg, result.segments),
+      durationSec,
+      4,
+      0.4
+    );
     result.transcript = result.segments.map((s) => s.text).join(' ') || result.transcript;
     if (languageMode === 'translate' && result.segments.length > 0) {
       try {
@@ -1056,7 +1090,12 @@ export async function runTranscribeAudio(
       languageMode,
       false
     );
-    result.segments = await applySinhalaProofreadToSegments(cfg, result.segments);
+    result.segments = repairAndSplitParsedSegments(
+      await applySinhalaProofreadToSegments(cfg, result.segments),
+      durationSec,
+      4,
+      0.4
+    );
     result.transcript = result.segments.map((s) => s.text).join(' ') || result.transcript;
     return result;
   }
@@ -1072,7 +1111,12 @@ export async function runTranscribeAudio(
     languageMode,
     false
   );
-  customRes.segments = normalizeParsedSegments(customRes.segments);
+  customRes.segments = repairAndSplitParsedSegments(
+    normalizeParsedSegments(customRes.segments),
+    durationSec,
+    4,
+    0.4
+  );
   customRes.transcript = customRes.segments.map((s) => s.text).join(' ') || customRes.transcript;
   return customRes;
 }

@@ -22,6 +22,10 @@ import {
 } from 'lucide-react';
 import { normalizeSinhalaText } from '../../../shared/sinhalaNormalizer';
 import { SITE_MEDIA } from '../../constants/mediaAssets';
+import {
+  findActiveCaptionLineIndex,
+  resolveActiveWordIndexInLine,
+} from '../../utils/captions';
 import { getVideoEffectDef } from '../../utils/studioEffects';
 import { computeTimelineSeekSeconds } from '../../utils/timelineHelpers';
 import type {
@@ -199,6 +203,11 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
 
   const waveformCount = Math.max(80, Math.floor(totalW / 6));
   const filmstripThumb = videoThumbnailUrl || SITE_MEDIA.heroKitchen.webp;
+  const activeLineIdx = findActiveCaptionLineIndex(project.lines, currentTime);
+  const activeWordIdxInLine =
+    activeLineIdx >= 0
+      ? resolveActiveWordIndexInLine(project.lines[activeLineIdx].words, currentTime)
+      : -1;
 
   return (
     <div className="flex flex-col h-full min-h-0 select-none">
@@ -680,11 +689,11 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
               onPointerDown={startScrub}
               className="h-7 relative cursor-ew-resize touch-none"
             >
-              {project.lines.flatMap((l) =>
+              {project.lines.flatMap((l, lIdx) =>
                 l.words.map((w, wIdx) => {
                   const left = w.start * pxPerSec;
                   const width = Math.max(22, (w.end - w.start) * pxPerSec);
-                  const active = currentTime >= w.start && currentTime <= w.end;
+                  const active = lIdx === activeLineIdx && wIdx === activeWordIdxInLine;
                   return (
                     <button
                       key={`${l.id}_w_${wIdx}`}

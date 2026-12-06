@@ -26,6 +26,10 @@ import {
 } from '../utils/captionProgress';
 import { isPlayableMediaFile, transcriptTextToLines } from '../utils/captions';
 import {
+  alignCaptionLinesToAudioPcm,
+  retimeCaptionLinesByWeight,
+} from '../utils/captionTiming';
+import {
   analyzeAudioPcmForWords,
   detectCyanRiseEmphasis,
 } from '../utils/cyanRiseEngine';
@@ -264,13 +268,14 @@ export const TranscribeModal: React.FC<TranscribeModalProps> = ({
       segments.forEach((seg, segIdx) => {
         if (Array.isArray(seg.words) && seg.words.length > 0) {
           const cleanWords = normalizeSinhalaWordTokens(seg.words);
-          for (let i = 0; i < cleanWords.length; i += 4) {
-            const chunk = cleanWords.slice(i, i + 4);
+          let group: typeof cleanWords = [];
+          const flushChunk = (chunkIdx: number) => {
+            if (!group.length) return;
             lines.push({
-              id: `l_ai_${segIdx}_${i}_${Math.floor(seg.startSec * 100)}`,
+              id: `l_ai_${segIdx}_${chunkIdx}_${Math.floor((group[0].start ?? seg.startSec) * 100)}`,
               behindPerson: false,
               muted: false,
-              words: chunk.map((w) => ({
+              words: group.map((w) => ({
                 text: normalizeSinhalaText(w.text),
                 start: w.start,
                 end: w.end,
@@ -280,7 +285,19 @@ export const TranscribeModal: React.FC<TranscribeModalProps> = ({
                 emphasisReason: w.emphasisReason,
               })),
             });
-          }
+            group = [];
+          };
+          cleanWords.forEach((w, idx) => {
+            if (group.length > 0) {
+              const prev = group[group.length - 1];
+              const gap = w.start - prev.end;
+              if (gap >= 0.4 || /[.!?।]$/.test(prev.text) || group.length >= 4) {
+                flushChunk(idx);
+              }
+            }
+            group.push(w);
+          });
+          flushChunk(cleanWords.length);
         } else {
           lines.push(...transcriptTextToLines(seg.text, seg.startSec, seg.endSec, 4));
         }
@@ -301,7 +318,20 @@ export const TranscribeModal: React.FC<TranscribeModalProps> = ({
         throw new Error('No Sinhala or English speech was detected in this file.');
       }
 
-      // Run real acoustic pitch + RMS + onset analysis combined with prosody/context
+      // 1. Align caption line & word timestamps to real acoustic speech energy & syllable weights
+      const totalDur = detectedDuration || extracted?.durationSec || 0;
+      if (extracted?.mono16k) {
+        lines = alignCaptionLinesToAudioPcm(
+          lines,
+          extracted.mono16k,
+          extracted.sampleRate,
+          totalDur
+        );
+      } else {
+        lines = retimeCaptionLinesByWeight(lines, totalDur);
+      }
+
+      // 2. Run real acoustic pitch + RMS + onset analysis combined with prosody/context
       if (extracted?.mono16k) {
         lines = analyzeAudioPcmForWords(extracted.mono16k, extracted.sampleRate, lines);
       }

@@ -12,6 +12,7 @@ import type {
   WordsAppearMode,
 } from '../types/capify';
 import { DEFAULT_STYLE } from '../constants/looks';
+import { resolveActiveWordIndexInLine } from './captions';
 
 export interface VideoEffectDefinition {
   id: VideoEffectType;
@@ -508,7 +509,7 @@ export function chunkLineWordsForMotion(
   mode: WordsAppearMode
 ): CaptionWord[] {
   if (!words.length || mode === 'whole') return words;
-  let activeIdx = words.findIndex((w) => time >= w.start && time <= w.end);
+  let activeIdx = resolveActiveWordIndexInLine(words, time);
   if (activeIdx < 0) {
     if (time < words[0].start) activeIdx = 0;
     else {

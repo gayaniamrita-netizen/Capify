@@ -2,6 +2,10 @@ import React, { useState } from 'react';
 import { Mic, Plus, Sparkles, Trash2, UploadCloud, UserCheck } from 'lucide-react';
 import { normalizeSinhalaText } from '../../../shared/sinhalaNormalizer';
 import { SITE_MEDIA } from '../../constants/mediaAssets';
+import {
+  findActiveCaptionLineIndex,
+  resolveActiveWordIndexInLine,
+} from '../../utils/captions';
 import { formatTime } from '../../utils/sinhala';
 import type { CaptionLine, Project } from '../../types/capify';
 
@@ -54,6 +58,8 @@ export const ProjectFilesPanel: React.FC<ProjectFilesPanelProps> = ({
 }) => {
   const [rightTab, setRightTab] = useState<'captions' | 'files'>('captions');
   const wordCount = project.lines.reduce((a, l) => a + l.words.length, 0);
+  const activeLineId =
+    project.lines[findActiveCaptionLineIndex(project.lines, currentTime)]?.id || null;
   const filtered: CaptionLine[] = searchQuery
     ? project.lines.filter((l) =>
         l.words.some((w) =>
@@ -272,9 +278,13 @@ export const ProjectFilesPanel: React.FC<ProjectFilesPanelProps> = ({
                   </div>
 
                   <div className="flex flex-wrap gap-1.5">
-                    {line.words.map((w, wIdx) => {
-                      const isActiveWord =
-                        currentTime >= w.start && currentTime <= w.end;
+                    {(() => {
+                      const activeIdx =
+                        line.id === activeLineId
+                          ? resolveActiveWordIndexInLine(line.words, currentTime)
+                          : -1;
+                      return line.words.map((w, wIdx) => {
+                        const isActiveWord = wIdx === activeIdx;
                       return (
                         <button
                           key={`${line.id}-${wIdx}`}
@@ -299,7 +309,8 @@ export const ProjectFilesPanel: React.FC<ProjectFilesPanelProps> = ({
                           {normalizeSinhalaText(w.text)}
                         </button>
                       );
-                    })}
+                      });
+                    })()}
                   </div>
                 </div>
               );

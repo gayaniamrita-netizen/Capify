@@ -13,6 +13,7 @@ import { CAPIFY_LOGO_URL, OfflineIndicator } from './components/PWAInstallButton
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   CAPTION_LOOKS,
+  DEFAULT_SAMPLE_PROJECT_NAME,
   applyLookToProjectStyle,
   createDefaultProject,
 } from './constants/looks';
@@ -61,20 +62,27 @@ interface ToastItem {
 const STORAGE_KEY = 'capify_projects_v2';
 
 const sanitizeProjectSinhala = (proj: Project): Project => {
-  if (!proj || !Array.isArray(proj.lines) || !linesNeedSinhalaNormalization(proj.lines)) {
-    return proj;
+  if (!proj) return proj;
+  const normalizedName =
+    typeof proj.name === 'string' && proj.name.trim().toLowerCase() === 'gameza demo'
+      ? DEFAULT_SAMPLE_PROJECT_NAME
+      : proj.name;
+  const namedProj = normalizedName !== proj.name ? { ...proj, name: normalizedName } : proj;
+
+  if (!Array.isArray(namedProj.lines) || !linesNeedSinhalaNormalization(namedProj.lines)) {
+    return namedProj;
   }
-  const cleanedLines = normalizeCaptionLines(proj.lines);
-  const layers = Array.isArray(proj.layers)
-    ? proj.layers.map((lay, idx) =>
+  const cleanedLines = normalizeCaptionLines(namedProj.lines);
+  const layers = Array.isArray(namedProj.layers)
+    ? namedProj.layers.map((lay, idx) =>
         idx === 0
           ? { ...lay, lines: cleanedLines }
           : linesNeedSinhalaNormalization(lay.lines || [])
             ? { ...lay, lines: normalizeCaptionLines(lay.lines) }
             : lay
       )
-    : proj.layers;
-  return { ...proj, lines: cleanedLines, layers };
+    : namedProj.layers;
+  return { ...namedProj, lines: cleanedLines, layers };
 };
 
 function CapifyAppContent() {
@@ -90,7 +98,7 @@ function CapifyAppContent() {
     } catch {
       // ignore storage errors
     }
-    return [createDefaultProject('Gameza demo')];
+    return [createDefaultProject(DEFAULT_SAMPLE_PROJECT_NAME)];
   });
 
   const [currentProjectId, setCurrentProjectId] = useState<string>(
@@ -309,9 +317,9 @@ function CapifyAppContent() {
   };
 
   const handleOpenSample = (mode: EditorMode = 'quick', lookId?: string) => {
-    let sample = projects.find((p) => p.name === 'Gameza demo');
+    let sample = projects.find((p) => p.name === DEFAULT_SAMPLE_PROJECT_NAME);
     if (!sample) {
-      sample = createDefaultProject('Gameza demo');
+      sample = createDefaultProject(DEFAULT_SAMPLE_PROJECT_NAME);
       setProjects((prev) => [sample!, ...prev]);
     }
     if (lookId) {

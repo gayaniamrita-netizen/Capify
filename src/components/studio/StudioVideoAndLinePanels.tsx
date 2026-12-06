@@ -32,6 +32,9 @@ export const StudioLineSettingsPanel: React.FC<{
   ) => void;
   onRemoveFillerWords: (applyTo: 'all' | 'selected') => void;
   onShiftSelectedLine: (deltaSec: number) => void;
+  onAutoSyncTiming?: () => void;
+  syncingTiming?: boolean;
+  hasMediaTrack?: boolean;
   onSavePreset: () => void;
 }> = ({
   style,
@@ -39,6 +42,9 @@ export const StudioLineSettingsPanel: React.FC<{
   onReflowLines,
   onRemoveFillerWords,
   onShiftSelectedLine,
+  onAutoSyncTiming,
+  syncingTiming = false,
+  hasMediaTrack = false,
   onSavePreset,
 }) => {
   const [applyTo, setApplyTo] = useState<'all' | 'selected'>('selected');
@@ -172,6 +178,35 @@ export const StudioLineSettingsPanel: React.FC<{
             />
           </button>
         </div>
+
+        {onAutoSyncTiming && (
+          <div className="pt-2 border-t border-white/10 space-y-2">
+            <div className="text-xs text-zinc-300 font-medium">
+              Precision word sync
+            </div>
+            <button
+              type="button"
+              disabled={syncingTiming}
+              onClick={onAutoSyncTiming}
+              data-testid="auto-sync-timing-btn"
+              className="w-full py-2 px-3 rounded-full bg-[#c8f53b]/15 hover:bg-[#c8f53b] text-[#c8f53b] hover:text-black border border-[#c8f53b]/40 text-xs font-bold flex items-center justify-center gap-1.5 transition disabled:opacity-50"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>
+                {syncingTiming
+                  ? 'Aligning to audio...'
+                  : hasMediaTrack
+                    ? 'Auto-sync captions to audio'
+                    : 'Re-balance word timing'}
+              </span>
+            </button>
+            <p className="text-[11px] text-zinc-400 leading-relaxed">
+              {hasMediaTrack
+                ? 'Snaps line boundaries past silences and redistributes Sinhala & English words onto voice bursts.'
+                : 'Distributes word timings proportionally by Sinhala & English syllable weight with zero overlaps.'}
+            </p>
+          </div>
+        )}
 
         <div className="pt-2 border-t border-white/10 space-y-2">
           <div className="text-xs text-zinc-300">Move this line</div>

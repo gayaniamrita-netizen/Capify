@@ -1,6 +1,10 @@
 import { normalizeSinhalaText } from '../../shared/sinhalaNormalizer';
 import { CAPTION_LOOKS, DEFAULT_STYLE } from '../constants/looks';
-import { canDrawVideoFrame } from './captions';
+import {
+  canDrawVideoFrame,
+  findActiveCaptionLineIndex,
+  resolveActiveWordIndexInLine,
+} from './captions';
 import {
   computeCyanRiseWordFrameState,
   isCyanRiseStyleActive,
@@ -252,6 +256,9 @@ export function drawCaptionLineOnCanvas(
 
   const spacing = (mergedStyle.wordSpacing || 10) * resScale;
   const maxLineW = w * 0.84;
+  const activeWordIdxInLine = mergedStyle.wordTiming
+    ? resolveActiveWordIndexInLine(words, time)
+    : -1;
 
   const measureWord = (wd: CaptionWord, idxInFull: number, wordStyle: ProjectStyle) => {
     const wordText = normalizeSinhalaText(wd.text);
@@ -425,7 +432,7 @@ export function drawCaptionLineOnCanvas(
       }
 
       const isActive = wordStyle.wordTiming
-        ? time >= wd.start && time <= wd.end
+        ? item.idxInFull === activeWordIdxInLine
         : true;
       const wordProgress =
         isActive && wd.end > wd.start
@@ -687,11 +694,7 @@ export function drawEditorFrame(
     ctx.restore();
   }
 
-  const activeLineIdx = project.lines.findIndex((l) => {
-    const s = l.words[0]?.start ?? 0;
-    const e = l.words[l.words.length - 1]?.end ?? 0;
-    return time >= s && time <= e + 0.15;
-  });
+  const activeLineIdx = findActiveCaptionLineIndex(project.lines, time);
   const activePrimaryLine = activeLineIdx >= 0 ? project.lines[activeLineIdx] : undefined;
 
   const look = CAPTION_LOOKS.find((x) => x.id === project.lookId) || CAPTION_LOOKS[0];
@@ -750,11 +753,8 @@ export function drawEditorFrame(
   if (project.layers && project.layers.length > 1) {
     project.layers.slice(1).forEach((layer, idx) => {
       if (!layer.visible) return;
-      const layerLine = layer.lines.find((l) => {
-        const s = l.words[0]?.start ?? 0;
-        const e = l.words[l.words.length - 1]?.end ?? 0;
-        return time >= s && time <= e + 0.15;
-      });
+      const layerLineIdx = findActiveCaptionLineIndex(layer.lines, time);
+      const layerLine = layerLineIdx >= 0 ? layer.lines[layerLineIdx] : undefined;
       if (layerLine) {
         drawCaptionLineOnCanvas(
           ctx,

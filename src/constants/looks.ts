@@ -136,7 +136,7 @@ export const LEADERBOARD_DATA = [
   { rank: 2, name: 'Dilani Silva', handle: '@dilanivlogs', videos: 39, hours: 18.2 },
   { rank: 3, name: 'Tharindu Jayawardena', handle: '@tharindutech', videos: 34, hours: 15.8 },
   { rank: 4, name: 'Nethmi Fernando', handle: '@nethmistyle', videos: 27, hours: 12.1 },
-  { rank: 5, name: 'Shehan Bandara', handle: '@gamezalk', videos: 22, hours: 9.6 },
+  { rank: 5, name: 'Shehan Bandara', handle: '@shehanreels', videos: 22, hours: 9.6 },
 ];
 
 export const FAQ_DATA = [
@@ -212,7 +212,12 @@ export const DEFAULT_STYLE: ProjectStyle = {
   musicTrack: 'none',
 };
 
-export function createDefaultProject(name = 'Gameza demo', lines?: CaptionLine[]): Project {
+export const DEFAULT_SAMPLE_PROJECT_NAME = 'Sinhala Recipe Sample';
+
+export function createDefaultProject(
+  name = DEFAULT_SAMPLE_PROJECT_NAME,
+  lines?: CaptionLine[]
+): Project {
   const clonedLines: CaptionLine[] = JSON.parse(JSON.stringify(lines ?? SAMPLE_LINES));
   return {
     id: `proj_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
