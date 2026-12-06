@@ -26,6 +26,7 @@ interface AccountAndAiModalProps {
   authBusy: boolean;
   aiSettings: AiProviderSettings;
   initialSection?: 'account' | 'ai';
+  signInPromptReason?: string | null;
   onSignInGmail: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onSaveAiSettings: (next: AiProviderSettings) => void;
@@ -39,6 +40,7 @@ export const AccountAndAiModal: React.FC<AccountAndAiModalProps> = ({
   authBusy,
   aiSettings,
   initialSection = 'account',
+  signInPromptReason = null,
   onSignInGmail,
   onSignOut,
   onSaveAiSettings,
@@ -224,15 +226,23 @@ export const AccountAndAiModal: React.FC<AccountAndAiModalProps> = ({
                 </div>
               ) : (
                 <div className="rounded-2xl bg-black/50 border border-white/10 p-6 text-center space-y-4">
+                  {signInPromptReason && (
+                    <div
+                      data-testid="google-signin-required-banner"
+                      className="rounded-xl bg-[#c8f53b]/15 border border-[#c8f53b]/40 px-4 py-2.5 text-xs font-semibold text-[#c8f53b]"
+                    >
+                      {signInPromptReason}
+                    </div>
+                  )}
                   <div className="w-12 h-12 rounded-2xl bg-[#c8f53b]/15 text-[#c8f53b] flex items-center justify-center mx-auto">
                     <Cloud className="w-6 h-6" />
                   </div>
                   <div className="space-y-1.5">
                     <h3 className="text-base font-bold text-white">
-                      Create account or sign in with Gmail
+                      Sign in with your Google account
                     </h3>
                     <p className="text-xs text-zinc-400 max-w-md mx-auto">
-                      One tap creates your Capify account using your Gmail address and keeps your Sinhala caption projects synced across desktop, mobile, and Cloudflare hosting.
+                      One tap signs you in with Google and keeps your Sinhala caption projects synced across desktop and mobile.
                     </p>
                   </div>
                   <button
@@ -264,7 +274,7 @@ export const AccountAndAiModal: React.FC<AccountAndAiModalProps> = ({
                         />
                       </svg>
                     )}
-                    <span>Continue with Gmail</span>
+                    <span>Continue with Google</span>
                   </button>
                 </div>
               )}

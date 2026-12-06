@@ -4,7 +4,12 @@ import { parseScriptOrSubtitles } from '../utils/sinhala';
 import type { CaptionLine } from '../types/capify';
 
 interface ScriptViewProps {
-  onGenerateProject: (lines: CaptionLine[], title: string, videoUrl?: string) => void;
+  onGenerateProject: (
+    lines: CaptionLine[],
+    title: string,
+    videoUrl?: string,
+    mediaFile?: File
+  ) => void;
   onToast: (msg: string, type?: 'info' | 'error') => void;
 }
 
@@ -13,6 +18,7 @@ export const ScriptView: React.FC<ScriptViewProps> = ({ onGenerateProject, onToa
   const [wordsPerLine, setWordsPerLine] = useState(4);
   const [pace, setPace] = useState(0.42);
   const [videoUrl, setVideoUrl] = useState<string | undefined>(undefined);
+  const [videoFile, setVideoFile] = useState<File | undefined>(undefined);
   const [videoLabel, setVideoLabel] = useState('Use sample scene');
 
   const fillSample = () => {
@@ -37,6 +43,7 @@ export const ScriptView: React.FC<ScriptViewProps> = ({ onGenerateProject, onToa
     const file = e.target.files?.[0];
     if (!file) return;
     setVideoUrl(URL.createObjectURL(file));
+    setVideoFile(file);
     setVideoLabel(file.name);
     e.target.value = '';
   };
@@ -51,7 +58,10 @@ export const ScriptView: React.FC<ScriptViewProps> = ({ onGenerateProject, onToa
       onToast('Could not parse any words from the script', 'error');
       return;
     }
-    onGenerateProject(lines, 'Script project', videoUrl);
+    const cleanTitle = videoFile
+      ? videoFile.name.replace(/\.[^/.]+$/, '') || 'Script project'
+      : 'Script project';
+    onGenerateProject(lines, cleanTitle, videoUrl, videoFile);
   };
 
   return (

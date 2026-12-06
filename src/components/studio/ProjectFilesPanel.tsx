@@ -12,6 +12,9 @@ interface ProjectFilesPanelProps {
   currentTime: number;
   singlishEnabled: boolean;
   searchQuery: string;
+  videoThumbnailUrl?: string;
+  videoUrl?: string | null;
+  mediaFileName?: string;
   onSearchChange: (q: string) => void;
   onToggleSinglish: (v: boolean) => void;
   onImportMediaFile: (file: File) => void;
@@ -33,6 +36,9 @@ export const ProjectFilesPanel: React.FC<ProjectFilesPanelProps> = ({
   currentTime,
   singlishEnabled,
   searchQuery,
+  videoThumbnailUrl,
+  videoUrl,
+  mediaFileName,
   onSearchChange,
   onToggleSinglish,
   onImportMediaFile,
@@ -90,11 +96,27 @@ export const ProjectFilesPanel: React.FC<ProjectFilesPanelProps> = ({
 
         <div className="flex items-stretch gap-2">
           <div className="relative w-24 h-16 rounded-xl overflow-hidden border border-white/15 shrink-0 bg-black">
-            <img
-              src={SITE_MEDIA.heroKitchen.webp}
-              alt={project.name}
-              className="w-full h-full object-cover"
-            />
+            {videoThumbnailUrl ? (
+              <img
+                src={videoThumbnailUrl}
+                alt={mediaFileName || project.name}
+                className="w-full h-full object-cover"
+              />
+            ) : videoUrl ? (
+              <video
+                src={videoUrl}
+                muted
+                playsInline
+                preload="metadata"
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <img
+                src={SITE_MEDIA.heroKitchen.webp}
+                alt={project.name}
+                className="w-full h-full object-cover"
+              />
+            )}
             <span className="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-black/80 text-[9px] font-mono text-white">
               {formatTime(duration)}
             </span>
@@ -103,7 +125,7 @@ export const ProjectFilesPanel: React.FC<ProjectFilesPanelProps> = ({
           <label className="flex-1 cursor-pointer rounded-xl border border-dashed border-white/20 hover:border-[#c8f53b] bg-white/[0.02] px-2.5 py-2 flex flex-col items-center justify-center text-center transition">
             <UploadCloud className="w-4 h-4 text-zinc-300 mb-1" />
             <span className="text-[11px] font-medium text-zinc-200 leading-tight">
-              Import videos or sounds
+              {videoUrl || videoThumbnailUrl ? 'Replace video or audio' : 'Import videos or sounds'}
             </span>
             <input
               type="file"
@@ -123,7 +145,7 @@ export const ProjectFilesPanel: React.FC<ProjectFilesPanelProps> = ({
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
           <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 space-y-1.5">
             <div className="text-xs font-semibold text-white truncate">
-              {project.name}
+              {mediaFileName || project.name}
             </div>
             <div className="text-[11px] text-zinc-400">
               {project.aspectRatio} · {formatTime(duration)} · {project.lines.length} caption lines

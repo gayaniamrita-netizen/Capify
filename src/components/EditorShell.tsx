@@ -97,6 +97,7 @@ import {
 import { StudioTimeline } from './studio/StudioTimeline';
 import { ProjectFilesPanel } from './studio/ProjectFilesPanel';
 import { SITE_MEDIA } from '../constants/mediaAssets';
+import { loadProjectMedia, type ProjectMediaPreview } from '../utils/projectMediaStore';
 import type {
   AiProviderSettings,
   ApplyScope,
@@ -118,8 +119,10 @@ interface EditorShellProps {
   project: Project;
   initialMode: EditorMode;
   initialVideoUrl?: string | null;
+  mediaPreview?: ProjectMediaPreview;
   aiSettings: AiProviderSettings;
   onUpdateProject: (updated: Project) => void;
+  onMediaAttached?: (projectId: string, file: File) => void | Promise<void>;
   onExit: () => void;
   onOpenLive: () => void;
   onToast: (msg: string, type?: 'info' | 'error') => void;
@@ -148,8 +151,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   project,
   initialMode,
   initialVideoUrl = null,
+  mediaPreview,
   aiSettings,
   onUpdateProject,
+  onMediaAttached,
   onExit,
   onOpenLive,
   onToast,
@@ -181,7 +186,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     () => (project.lines[0]?.words[0]?.start ?? 0) + 0.2
   );
   const [duration, setDuration] = useState(() =>
-    computeProjectDuration(project.lines)
+    computeProjectDuration(project.lines, mediaPreview?.durationSec || 0)
   );
   const [volume, setVolume] = useState(0.8);
   const [muted, setMuted] = useState(false);
@@ -204,6 +209,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const sampleBgRef = useRef<HTMLImageElement | null>(null);
+  const ownedBlobUrlRef = useRef<string | null>(null);
   const lastWordKeyRef = useRef<string>('');
   const timeRef = useRef(currentTime);
   timeRef.current = currentTime;
@@ -226,8 +232,56 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   }, []);
 
   useEffect(() => {
-    setDuration(computeProjectDuration(project.lines, videoRef.current?.duration || 0));
-  }, [project.lines]);
+    setDuration(
+      computeProjectDuration(
+        project.lines,
+        videoRef.current?.duration || mediaPreview?.durationSec || 0
+      )
+    );
+  }, [project.lines, mediaPreview?.durationSec]);
+
+  // Restore saved uploaded video from IndexedDB when reopening a project
+  useEffect(() => {
+    let active = true;
+    if (initialVideoUrl) {
+      setVideoUrl(initialVideoUrl);
+      return () => {
+        active = false;
+      };
+    }
+
+    void (async () => {
+      const saved = await loadProjectMedia(project.id);
+      if (!active) return;
+      if (ownedBlobUrlRef.current) {
+        URL.revokeObjectURL(ownedBlobUrlRef.current);
+        ownedBlobUrlRef.current = null;
+      }
+      if (saved?.blob) {
+        const nextUrl = URL.createObjectURL(saved.blob);
+        ownedBlobUrlRef.current = nextUrl;
+        setVideoUrl(nextUrl);
+        if (saved.durationSec > 0) {
+          setDuration(computeProjectDuration(projectRef.current.lines, saved.durationSec));
+        }
+      } else {
+        setVideoUrl(null);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [project.id, initialVideoUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (ownedBlobUrlRef.current) {
+        URL.revokeObjectURL(ownedBlobUrlRef.current);
+        ownedBlobUrlRef.current = null;
+      }
+    };
+  }, []);
 
   // Automatically repair broken Sinhala Unicode sequences (e.g. dotted circles / detached vowels)
   // in previously saved projects without modifying user word timings.
@@ -842,8 +896,15 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   const handleImportMediaFile = (f: File) => {
     setPlaying(false);
     videoRef.current?.pause();
-    setVideoUrl(URL.createObjectURL(f));
-    onToast(`Attached "${f.name}"`);
+    if (ownedBlobUrlRef.current) {
+      URL.revokeObjectURL(ownedBlobUrlRef.current);
+      ownedBlobUrlRef.current = null;
+    }
+    const nextUrl = URL.createObjectURL(f);
+    ownedBlobUrlRef.current = nextUrl;
+    setVideoUrl(nextUrl);
+    void onMediaAttached?.(project.id, f);
+    onToast(`Saved "${f.name}" to project`);
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -1159,24 +1220,52 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         <h3 className="font-bold text-sm border-b border-white/10 pb-2">
           Project media
         </h3>
-        <div className="rounded-xl bg-black/50 border border-white/10 p-3 flex items-center justify-between">
-          <div className="min-w-0">
-            <div className="text-xs font-semibold text-white truncate">
-              {project.name}
-            </div>
-            <div className="text-[11px] font-mono text-zinc-400">
+        <div className="rounded-xl bg-black/50 border border-white/10 overflow-hidden">
+          <div className="relative aspect-video bg-zinc-950 border-b border-white/10">
+            {mediaPreview?.thumbnailDataUrl ? (
+              <img
+                src={mediaPreview.thumbnailDataUrl}
+                alt={mediaPreview.fileName || project.name}
+                className="w-full h-full object-cover"
+              />
+            ) : videoUrl ? (
+              <video
+                src={videoUrl}
+                muted
+                playsInline
+                preload="metadata"
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <img
+                src={SITE_MEDIA.heroKitchen.webp}
+                alt={project.name}
+                className="w-full h-full object-cover opacity-80"
+              />
+            )}
+            <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white">
               {formatTime(duration)}
-            </div>
+            </span>
           </div>
-          <span className="text-[11px] font-semibold text-[#c8f53b]">Active</span>
+          <div className="p-3 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-white truncate">
+                {mediaPreview?.fileName || project.name}
+              </div>
+              <div className="text-[11px] font-mono text-zinc-400">
+                {videoUrl ? 'Saved in project' : 'Sample preview'}
+              </div>
+            </div>
+            <span className="text-[11px] font-semibold text-[#c8f53b]">Active</span>
+          </div>
         </div>
         <label className="cursor-pointer block rounded-2xl border border-dashed border-white/20 hover:border-[#c8f53b] p-6 text-center transition">
           <UploadCloud className="w-6 h-6 text-[#c8f53b] mx-auto mb-2" />
           <div className="text-xs font-semibold text-white">
-            Import videos or sounds
+            {videoUrl ? 'Replace project video or audio' : 'Import videos or sounds'}
           </div>
           <div className="text-[11px] text-zinc-400 mt-1">
-            MP4, MOV, WebM, MP3 · Plays locally
+            MP4, MOV, WebM, MP3 · Saved locally in project
           </div>
           <input
             type="file"
@@ -1201,6 +1290,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       currentTime={currentTime}
       singlishEnabled={singlishEnabled}
       searchQuery={searchQuery}
+      videoThumbnailUrl={mediaPreview?.thumbnailDataUrl}
+      videoUrl={videoUrl}
+      mediaFileName={mediaPreview?.fileName}
       onSearchChange={setSearchQuery}
       onToggleSinglish={setSinglishEnabled}
       onImportMediaFile={handleImportMediaFile}
@@ -1241,6 +1333,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       timelineZoom={timelineZoom}
       canUndo={historyIdx > 0}
       canRedo={historyIdx < history.length - 1}
+      videoThumbnailUrl={mediaPreview?.thumbnailDataUrl}
       onUndo={undo}
       onRedo={redo}
       onAddLine={addNewLine}

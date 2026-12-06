@@ -35,7 +35,12 @@ interface TranscribeModalProps {
   file: File;
   aiSettings: AiProviderSettings;
   onOpenAiSettings: () => void;
-  onComplete: (lines: CaptionLine[], title: string, videoUrl?: string) => void;
+  onComplete: (
+    lines: CaptionLine[],
+    title: string,
+    videoUrl?: string,
+    mediaFile?: File
+  ) => void;
   onClose: () => void;
 }
 
@@ -309,7 +314,7 @@ export const TranscribeModal: React.FC<TranscribeModalProps> = ({
       const cleanTitle = file.name.replace(/\.[^/.]+$/, '');
       const finalUrl = hasPlayableMedia ? objectUrlRef.current || objectUrl : undefined;
       objectUrlRef.current = null;
-      onComplete(lines, cleanTitle, finalUrl);
+      onComplete(lines, cleanTitle, finalUrl, hasPlayableMedia ? file : undefined);
     } catch (err) {
       if (timerRef.current !== null) {
         window.clearInterval(timerRef.current);
@@ -473,7 +478,12 @@ export const TranscribeModal: React.FC<TranscribeModalProps> = ({
                         ? objectUrlRef.current || URL.createObjectURL(file)
                         : undefined;
                       objectUrlRef.current = null;
-                      onComplete([], cleanFileTitle, mediaUrl);
+                      onComplete(
+                        [],
+                        cleanFileTitle,
+                        mediaUrl,
+                        isPlayableMediaFile(file) ? file : undefined
+                      );
                     }}
                     className="flex-1 min-w-[140px] py-2.5 px-4 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-xs transition"
                   >

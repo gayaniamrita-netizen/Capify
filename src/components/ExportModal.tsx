@@ -3,6 +3,11 @@ import { Download, X } from 'lucide-react';
 import { SITE_MEDIA } from '../constants/mediaAssets';
 import { buildSubtitleFile } from '../utils/sinhala';
 import { drawEditorFrame } from '../utils/canvasRenderer';
+import {
+  computeExportPlaybackState,
+  computeExportTargetDurationSec,
+  formatExportSeconds,
+} from '../utils/exportHelpers';
 import type { AspectRatio, Project } from '../types/capify';
 
 export function resolveExportDimensions(
@@ -45,7 +50,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [offset, setOffset] = useState(0);
   const [rendering, setRendering] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [targetSec, setTargetSec] = useState(() =>
+    computeExportTargetDurationSec({
+      projectDurationSec: duration,
+      videoElementDurationSec: videoRef.current?.duration,
+      lines: project.lines,
+      hasVideoFile,
+    })
+  );
   const cleanupRef = useRef<(() => void) | null>(null);
+  const cancelRenderRef = useRef<(() => void) | null>(null);
+  const cancelledRef = useRef(false);
   const sampleBgRef = useRef<HTMLImageElement | null>(null);
 
   useEffect(() => {
@@ -59,6 +75,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     img.src = SITE_MEDIA.heroKitchen.webp;
     sampleBgRef.current = img;
     return () => {
+      cancelledRef.current = true;
+      cancelRenderRef.current?.();
+      cancelRenderRef.current = null;
       cleanupRef.current?.();
       cleanupRef.current = null;
     };
@@ -68,11 +87,25 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     const content = buildSubtitleFile(project.lines, format, offset);
     const ext = format === 'fm' ? 'srt' : format;
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    a.href = url;
     a.download = `${project.name.replace(/\s+/g, '_')}${format === 'fm' ? '_FM' : ''}.${ext}`;
     a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 10000);
     onToast(`Downloaded ${a.download}`);
+  };
+
+  const handleCancelRendering = () => {
+    cancelledRef.current = true;
+    cancelRenderRef.current?.();
+    cancelRenderRef.current = null;
+    cleanupRef.current?.();
+    cleanupRef.current = null;
+    setRendering(false);
+    setProgress(0);
+    setElapsedSec(0);
+    onToast('Video export cancelled');
   };
 
   const startVideoExport = async () => {
@@ -92,8 +125,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       return;
     }
 
+    cancelledRef.current = false;
     setRendering(true);
     setProgress(0);
+    setElapsedSec(0);
 
     // Paint initial frame synchronously before starting captureStream
     drawEditorFrame(
@@ -112,6 +147,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     let exportAudioCtx: AudioContext | null = null;
     let hasAudioTrack = false;
     let rafId = 0;
+    let backupTimerId = 0;
+    let stopped = false;
 
     const sourceUrl = videoRef.current?.currentSrc || videoRef.current?.src || '';
     if (hasVideoFile && sourceUrl) {
@@ -120,28 +157,48 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         exportVideo.src = sourceUrl;
         exportVideo.playsInline = true;
         exportVideo.preload = 'auto';
+        exportVideo.loop = false;
         exportVideo.muted = false;
         exportVideo.volume = 1;
+        exportVideo.load();
 
         await new Promise<void>((resolve) => {
           if (!exportVideo) {
             resolve();
             return;
           }
-          if (exportVideo.readyState >= 2) {
+          if (exportVideo.readyState >= 2 && Number.isFinite(exportVideo.duration) && exportVideo.duration > 0) {
             resolve();
             return;
           }
-          const timer = window.setTimeout(() => resolve(), 1500);
+          const timer = window.setTimeout(() => resolve(), 6000);
+          let metaReady = Number.isFinite(exportVideo.duration) && exportVideo.duration > 0;
+          let frameReady = exportVideo.readyState >= 2;
+          const checkReady = () => {
+            if (metaReady && frameReady) {
+              clearTimeout(timer);
+              resolve();
+            }
+          };
+          exportVideo.onloadedmetadata = () => {
+            metaReady = true;
+            checkReady();
+          };
           exportVideo.oncanplay = () => {
-            clearTimeout(timer);
-            resolve();
+            frameReady = true;
+            checkReady();
+          };
+          exportVideo.onloadeddata = () => {
+            frameReady = true;
+            checkReady();
           };
           exportVideo.onerror = () => {
             clearTimeout(timer);
             resolve();
           };
         });
+
+        if (cancelledRef.current) return;
 
         const AudioCtxCtor =
           window.AudioContext ||
@@ -181,6 +238,28 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       }
     }
 
+    if (cancelledRef.current) {
+      if (exportVideo) {
+        exportVideo.pause();
+        exportVideo.removeAttribute('src');
+        exportVideo.load();
+      }
+      exportAudioCtx?.close().catch(() => {});
+      tracks.forEach((tr) => tr.stop());
+      return;
+    }
+
+    const fullTargetDuration = computeExportTargetDurationSec({
+      projectDurationSec: duration,
+      videoElementDurationSec:
+        exportVideo && Number.isFinite(exportVideo.duration) && exportVideo.duration > 0
+          ? exportVideo.duration
+          : videoRef.current?.duration,
+      lines: project.lines,
+      hasVideoFile: Boolean(hasVideoFile && sourceUrl),
+    });
+    setTargetSec(fullTargetDuration);
+
     const combinedStream = new MediaStream(tracks);
     const candidates = hasAudioTrack
       ? [
@@ -203,8 +282,20 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     }
 
     const cleanupMedia = () => {
-      if (rafId) cancelAnimationFrame(rafId);
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (backupTimerId) {
+        window.clearInterval(backupTimerId);
+        backupTimerId = 0;
+      }
       if (exportVideo) {
+        exportVideo.onended = null;
+        exportVideo.onloadedmetadata = null;
+        exportVideo.oncanplay = null;
+        exportVideo.onloadeddata = null;
+        exportVideo.onerror = null;
         exportVideo.pause();
         exportVideo.removeAttribute('src');
         exportVideo.load();
@@ -220,79 +311,158 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
     const chunks: BlobPart[] = [];
     recorder.ondataavailable = (e) => {
-      if (e.data.size > 0) chunks.push(e.data);
+      if (e.data && e.data.size > 0) chunks.push(e.data);
     };
+
+    const stopRecordingSafely = () => {
+      if (stopped) return;
+      stopped = true;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (backupTimerId) {
+        window.clearInterval(backupTimerId);
+        backupTimerId = 0;
+      }
+      if (recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {
+          cleanupMedia();
+          setRendering(false);
+        }
+      }
+    };
+
+    cancelRenderRef.current = stopRecordingSafely;
 
     recorder.onstop = () => {
       cleanupMedia();
       cleanupRef.current = null;
+      cancelRenderRef.current = null;
+      setRendering(false);
+
+      if (cancelledRef.current) {
+        return;
+      }
+
       const outMime = recorder.mimeType || 'video/webm';
       const ext = outMime.includes('mp4') ? 'mp4' : 'webm';
       const blob = new Blob(chunks, { type: outMime });
+      const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
+      a.href = url;
       a.download = `${project.name.replace(/\s+/g, '_')}_${quality}.${ext}`;
       a.click();
-      setRendering(false);
+      window.setTimeout(() => URL.revokeObjectURL(url), 10000);
       onClose();
-      onToast(`Exported ${a.download}`);
+      onToast(
+        `Exported full ${formatExportSeconds(fullTargetDuration)} video (${a.download})`
+      );
     };
 
-    if (hasAudioTrack && exportVideo) {
+    let videoIsPlaying = false;
+    if (exportVideo) {
       exportVideo.currentTime = 0;
+      exportVideo.loop = false;
       try {
+        // First try unmuted playback; if browser blocks unmuted play without audio routing, mute and play
+        exportVideo.muted = !hasAudioTrack;
         await exportVideo.play();
+        videoIsPlaying = true;
       } catch {
-        hasAudioTrack = false;
+        try {
+          exportVideo.muted = true;
+          await exportVideo.play();
+          videoIsPlaying = true;
+        } catch {
+          videoIsPlaying = false;
+        }
       }
     }
 
-    recorder.start();
-    const safeDuration = Math.max(1, duration);
-    const totalMs = hasAudioTrack
-      ? Math.min(45000, safeDuration * 1000)
-      : Math.min(4500, Math.max(1800, safeDuration * 150));
+    if (cancelledRef.current) {
+      cleanupMedia();
+      return;
+    }
+
+    recorder.start(250);
     const startTs = performance.now();
 
-    const step = (now: number) => {
-      const elapsedMs = now - startTs;
-      const prog = hasAudioTrack
-        ? Math.min(
-            1,
-            exportVideo && !exportVideo.paused && !exportVideo.ended
-              ? exportVideo.currentTime / safeDuration
-              : elapsedMs / totalMs
-          )
-        : Math.min(1, elapsedMs / totalMs);
-
-      const t =
-        hasAudioTrack && exportVideo && !exportVideo.ended
-          ? exportVideo.currentTime
-          : prog * safeDuration;
-
+    const finishFinalFrame = () => {
+      if (stopped) return;
       drawEditorFrame(
         exportCanvas,
         project,
-        t,
+        fullTargetDuration,
         exportVideo || videoRef.current,
         hasVideoFile,
         bgMode === 'video' ? null : bgMode,
         sampleBgRef.current
       );
-      setProgress(Math.round(prog * 100));
-
-      const videoDone =
-        hasAudioTrack && exportVideo && (exportVideo.ended || elapsedMs >= totalMs);
-      if (prog < 1 && !videoDone) {
-        rafId = requestAnimationFrame(step);
-      } else {
-        if (recorder.state !== 'inactive') {
-          recorder.stop();
-        }
-      }
+      setElapsedSec(fullTargetDuration);
+      setProgress(100);
+      stopRecordingSafely();
     };
 
-    rafId = requestAnimationFrame(step);
+    if (exportVideo) {
+      exportVideo.onended = () => {
+        finishFinalFrame();
+      };
+    }
+
+    const renderTick = (now: number) => {
+      if (stopped || cancelledRef.current) return;
+      const elapsedMs = now - startTs;
+
+      const state = computeExportPlaybackState({
+        hasVideoEl: Boolean(exportVideo),
+        videoPlaying: videoIsPlaying && Boolean(exportVideo && !exportVideo.paused),
+        videoEnded: Boolean(exportVideo?.ended),
+        videoCurrentTime: exportVideo?.currentTime || 0,
+        elapsedMs,
+        targetDurationSec: fullTargetDuration,
+      });
+
+      drawEditorFrame(
+        exportCanvas,
+        project,
+        state.currentTimeSec,
+        exportVideo || videoRef.current,
+        hasVideoFile,
+        bgMode === 'video' ? null : bgMode,
+        sampleBgRef.current
+      );
+      setElapsedSec(state.currentTimeSec);
+      setProgress(Math.round(state.progress * 100));
+
+      if (state.shouldStop) {
+        stopRecordingSafely();
+        return;
+      }
+
+      rafId = requestAnimationFrame(renderTick);
+    };
+
+    // Backup interval keeps completion running even if the browser tab is backgrounded
+    backupTimerId = window.setInterval(() => {
+      if (stopped || cancelledRef.current) return;
+      const elapsedMs = performance.now() - startTs;
+      const state = computeExportPlaybackState({
+        hasVideoEl: Boolean(exportVideo),
+        videoPlaying: videoIsPlaying && Boolean(exportVideo && !exportVideo.paused),
+        videoEnded: Boolean(exportVideo?.ended),
+        videoCurrentTime: exportVideo?.currentTime || 0,
+        elapsedMs,
+        targetDurationSec: fullTargetDuration,
+      });
+      if (state.shouldStop) {
+        finishFinalFrame();
+      }
+    }, 250);
+
+    rafId = requestAnimationFrame(renderTick);
   };
 
   return (
@@ -322,6 +492,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         <div className="flex p-1 rounded-full bg-black/60 border border-white/10 mb-5">
           <button
             type="button"
+            disabled={rendering}
             onClick={() => setTab('video')}
             className={`flex-1 py-2 rounded-full text-xs font-bold transition ${
               tab === 'video' ? 'bg-[#c8f53b] text-black' : 'text-zinc-400 hover:text-white'
@@ -331,6 +502,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </button>
           <button
             type="button"
+            disabled={rendering}
             onClick={() => setTab('subtitles')}
             className={`flex-1 py-2 rounded-full text-xs font-bold transition ${
               tab === 'subtitles'
@@ -344,6 +516,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
         {tab === 'video' ? (
           <div className="space-y-4">
+            <div className="flex items-center justify-between rounded-xl bg-black/40 border border-white/10 px-3.5 py-2.5 text-xs">
+              <span className="text-zinc-400">Export length</span>
+              <span
+                data-testid="export-target-duration"
+                className="font-mono font-semibold text-[#c8f53b] tabular-nums"
+              >
+                {formatExportSeconds(targetSec)} (Full video)
+              </span>
+            </div>
+
             <div>
               <span className="block text-xs text-zinc-400 mb-2">Quality</span>
               <div className="grid grid-cols-4 gap-2">
@@ -351,6 +533,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   <button
                     key={q}
                     type="button"
+                    disabled={rendering}
                     onClick={() => setQuality(q)}
                     className={`py-2 rounded-xl text-xs font-bold border transition ${
                       quality === q
@@ -377,6 +560,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   <button
                     key={b.id}
                     type="button"
+                    disabled={rendering}
                     onClick={() => setBgMode(b.id)}
                     className={`py-2 rounded-xl text-xs font-semibold border transition ${
                       bgMode === b.id
@@ -391,9 +575,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </div>
 
             {rendering && (
-              <div className="rounded-xl bg-black/50 p-3 border border-white/10">
-                <div className="flex justify-between text-xs mb-1.5">
-                  <span className="text-zinc-300">Rendering captioned video...</span>
+              <div className="rounded-xl bg-black/50 p-3 border border-white/10 space-y-2">
+                <div className="flex justify-between text-xs">
+                  <span className="text-zinc-300">
+                    Rendering full video ({formatExportSeconds(elapsedSec)} / {formatExportSeconds(targetSec)})
+                  </span>
                   <span className="font-mono tabular-nums text-[#c8f53b]">{progress}%</span>
                 </div>
                 <div className="w-full h-2 rounded-full bg-white/[0.08] overflow-hidden">
@@ -405,14 +591,25 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </div>
             )}
 
-            <button
-              type="button"
-              disabled={rendering}
-              onClick={startVideoExport}
-              className="w-full py-3 rounded-full bg-[#c8f53b] text-black font-bold text-sm hover:brightness-105 transition disabled:opacity-50"
-            >
-              {rendering ? 'Rendering...' : `Download Video (${quality})`}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={rendering}
+                onClick={startVideoExport}
+                className="flex-1 py-3 rounded-full bg-[#c8f53b] text-black font-bold text-sm hover:brightness-105 transition disabled:opacity-50"
+              >
+                {rendering ? `Rendering (${progress}%)...` : `Download Video (${quality})`}
+              </button>
+              {rendering && (
+                <button
+                  type="button"
+                  onClick={handleCancelRendering}
+                  className="px-4 py-3 rounded-full bg-white/10 hover:bg-red-500/25 text-zinc-200 hover:text-red-200 font-semibold text-xs transition"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <div className="space-y-4">

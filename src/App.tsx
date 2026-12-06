@@ -28,6 +28,12 @@ import {
   saveAiSettingsToDevice,
 } from './utils/aiProviderConfig';
 import {
+  deleteProjectMedia,
+  listProjectMediaPreviews,
+  saveProjectMedia,
+  type ProjectMediaPreview,
+} from './utils/projectMediaStore';
+import {
   deleteProjectFromCloud,
   ensureUserAccountDocs,
   saveProjectToCloud,
@@ -108,11 +114,22 @@ function CapifyAppContent() {
   const [accountModalSection, setAccountModalSection] = useState<
     'account' | 'ai' | null
   >(null);
+  const [signInPromptReason, setSignInPromptReason] = useState<string | null>(null);
+  const [mediaPreviews, setMediaPreviews] = useState<
+    Record<string, ProjectMediaPreview>
+  >({});
 
   const userRef = useRef<CapifyUser | null>(null);
   userRef.current = user;
   const aiSettingsRef = useRef<AiProviderSettings>(aiSettings);
   aiSettingsRef.current = aiSettings;
+  const pendingPostAuthActionRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    void listProjectMediaPreviews().then((previews) => {
+      setMediaPreviews(previews);
+    });
+  }, []);
 
   useEffect(() => {
     try {
@@ -139,6 +156,14 @@ function CapifyAppContent() {
         unsubCloud = null;
       }
       if (!fbUser) return;
+
+      if (pendingPostAuthActionRef.current) {
+        const nextAction = pendingPostAuthActionRef.current;
+        pendingPostAuthActionRef.current = null;
+        setSignInPromptReason(null);
+        setAccountModalSection(null);
+        nextAction();
+      }
 
       void (async () => {
         try {
@@ -201,10 +226,18 @@ function CapifyAppContent() {
     setAuthBusy(true);
     try {
       const signedIn = await signInWithGmail();
+      userRef.current = signedIn;
       showToast(`Signed in as ${signedIn.email}`);
+      if (pendingPostAuthActionRef.current) {
+        const nextAction = pendingPostAuthActionRef.current;
+        pendingPostAuthActionRef.current = null;
+        setSignInPromptReason(null);
+        setAccountModalSection(null);
+        nextAction();
+      }
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : 'Gmail sign-in cancelled or failed',
+        err instanceof Error ? err.message : 'Google sign-in cancelled or failed',
         'error'
       );
     } finally {
@@ -255,6 +288,26 @@ function CapifyAppContent() {
     }
   };
 
+  const requireGoogleForEditor = (
+    action: () => void,
+    reason = 'Sign in with your Google account to open the editor.'
+  ) => {
+    if (userRef.current) {
+      action();
+      return;
+    }
+    pendingPostAuthActionRef.current = action;
+    setSignInPromptReason(reason);
+    setAccountModalSection('account');
+  };
+
+  const persistMediaForProject = async (projectId: string, file: File) => {
+    const preview = await saveProjectMedia(projectId, file);
+    if (preview) {
+      setMediaPreviews((prev) => ({ ...prev, [projectId]: preview }));
+    }
+  };
+
   const handleOpenSample = (mode: EditorMode = 'quick', lookId?: string) => {
     let sample = projects.find((p) => p.name === 'Gameza demo');
     if (!sample) {
@@ -295,12 +348,16 @@ function CapifyAppContent() {
   const handleCreateFromLines = (
     lines: CaptionLine[],
     title: string,
-    videoUrl?: string
+    videoUrl?: string,
+    mediaFile?: File
   ) => {
     const proj = createDefaultProject(title, lines.length ? lines : undefined);
     setProjects((prev) => [proj, ...prev]);
     if (userRef.current) {
       void saveProjectToCloud(userRef.current.uid, proj).catch(() => {});
+    }
+    if (mediaFile) {
+      void persistMediaForProject(proj.id, mediaFile);
     }
     setCurrentProjectId(proj.id);
     setPendingVideoUrl(videoUrl || null);
@@ -323,6 +380,13 @@ function CapifyAppContent() {
     if (currentProjectId === id) {
       setCurrentProjectId(remaining[0].id);
     }
+    void deleteProjectMedia(id);
+    setMediaPreviews((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
     if (userRef.current) {
       void deleteProjectFromCloud(userRef.current.uid, id).catch(() => {});
     }
@@ -367,8 +431,10 @@ function CapifyAppContent() {
           project={currentProject}
           initialMode={editorMode}
           initialVideoUrl={pendingVideoUrl}
+          mediaPreview={mediaPreviews[currentProject.id]}
           aiSettings={aiSettings}
           onUpdateProject={handleUpdateProject}
+          onMediaAttached={persistMediaForProject}
           onExit={() => setView('home')}
           onOpenLive={() => setView('live')}
           onToast={showToast}
@@ -384,8 +450,14 @@ function CapifyAppContent() {
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             onScrollHowItWorks={handleScrollHowItWorks}
-            onOpenEditor={() => handleOpenSample('quick')}
-            onOpenAccountModal={(sec) => setAccountModalSection(sec)}
+            onOpenEditor={() =>
+              requireGoogleForEditor(() => handleOpenSample('quick'))
+            }
+            onOpenAccountModal={(sec) => {
+              setSignInPromptReason(null);
+              pendingPostAuthActionRef.current = null;
+              setAccountModalSection(sec);
+            }}
           />
 
           {view === 'home' && (
@@ -417,16 +489,23 @@ function CapifyAppContent() {
             <ProjectsView
               projects={projects}
               user={user}
-              onOpenProject={(id) => {
-                setCurrentProjectId(id);
-                setPendingVideoUrl(null);
-                setEditorMode('quick');
-                setView('editor');
-              }}
+              mediaPreviews={mediaPreviews}
+              onOpenProject={(id) =>
+                requireGoogleForEditor(() => {
+                  setCurrentProjectId(id);
+                  setPendingVideoUrl(null);
+                  setEditorMode('quick');
+                  setView('editor');
+                })
+              }
               onDeleteProject={handleDeleteProject}
               onNavigate={setView}
               onUploadMedia={(file) => setPendingFileToTranscribe(file)}
-              onOpenGmailSignIn={() => setAccountModalSection('account')}
+              onOpenGmailSignIn={() => {
+                setSignInPromptReason(null);
+                pendingPostAuthActionRef.current = null;
+                setAccountModalSection('account');
+              }}
             />
           )}
 
@@ -434,8 +513,8 @@ function CapifyAppContent() {
 
           {view === 'script' && (
             <ScriptView
-              onGenerateProject={(lines, title, videoUrl) =>
-                handleCreateFromLines(lines, title, videoUrl)
+              onGenerateProject={(lines, title, videoUrl, mediaFile) =>
+                handleCreateFromLines(lines, title, videoUrl, mediaFile)
               }
               onToast={showToast}
             />
@@ -498,9 +577,9 @@ function CapifyAppContent() {
           file={pendingFileToTranscribe}
           aiSettings={aiSettings}
           onOpenAiSettings={() => setAccountModalSection('ai')}
-          onComplete={(lines, title, videoUrl) => {
+          onComplete={(lines, title, videoUrl, mediaFile) => {
             setPendingFileToTranscribe(null);
-            handleCreateFromLines(lines, title, videoUrl);
+            handleCreateFromLines(lines, title, videoUrl, mediaFile);
           }}
           onClose={() => setPendingFileToTranscribe(null)}
         />
@@ -512,11 +591,16 @@ function CapifyAppContent() {
           authBusy={authBusy}
           aiSettings={aiSettings}
           initialSection={accountModalSection}
+          signInPromptReason={signInPromptReason}
           onSignInGmail={handleSignInGmail}
           onSignOut={handleSignOut}
           onSaveAiSettings={handleSaveAiSettings}
           onClearSavedKey={handleClearSavedKey}
-          onClose={() => setAccountModalSection(null)}
+          onClose={() => {
+            setAccountModalSection(null);
+            setSignInPromptReason(null);
+            pendingPostAuthActionRef.current = null;
+          }}
           onToast={showToast}
         />
       )}

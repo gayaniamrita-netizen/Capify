@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Copy,
   Eye,
@@ -23,6 +23,7 @@ import {
 import { normalizeSinhalaText } from '../../../shared/sinhalaNormalizer';
 import { SITE_MEDIA } from '../../constants/mediaAssets';
 import { getVideoEffectDef } from '../../utils/studioEffects';
+import { computeTimelineSeekSeconds } from '../../utils/timelineHelpers';
 import type {
   CaptionLine,
   Project,
@@ -39,6 +40,7 @@ interface StudioTimelineProps {
   timelineZoom: number;
   canUndo: boolean;
   canRedo: boolean;
+  videoThumbnailUrl?: string;
   onUndo: () => void;
   onRedo: () => void;
   onAddLine: () => void;
@@ -66,6 +68,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
   timelineZoom,
   canUndo,
   canRedo,
+  videoThumbnailUrl,
   onUndo,
   onRedo,
   onAddLine,
@@ -85,10 +88,15 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
 }) => {
   const [cursorTool, setCursorTool] = useState<'select' | 'cut'>('select');
   const [isDragOverEffects, setIsDragOverEffects] = useState(false);
+  const [isScrubbing, setIsScrubbing] = useState(false);
+
+  const scrollViewportRef = useRef<HTMLDivElement | null>(null);
+  const tracksAreaRef = useRef<HTMLDivElement | null>(null);
+  const scrubbingRef = useRef(false);
 
   const pxPerSec = 52 * timelineZoom;
   const totalW = Math.max(780, Math.ceil(duration * pxPerSec) + 90);
-  const playheadLeft = currentTime * pxPerSec;
+  const playheadLeft = Math.max(0, Math.min(duration * pxPerSec, currentTime * pxPerSec));
   const prefs: StudioTrackPrefs = project.trackPrefs || {
     videoVisible: true,
     soundFxMuted: false,
@@ -109,14 +117,67 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
     return `${mins}:${String(secs).padStart(2, '0')}`;
   };
 
-  const handleTrackSeek = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const relX = Math.max(0, e.clientX - rect.left);
-    let targetSec = relX / pxPerSec;
-    if (snapEnabled) {
-      targetSec = Math.round(targetSec * 10) / 10;
+  const seekFromClientX = (clientX: number) => {
+    const container = tracksAreaRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    // Free continuous playhead movement without coarse snapping
+    const targetSec = computeTimelineSeekSeconds(
+      clientX,
+      rect.left,
+      pxPerSec,
+      duration,
+      0
+    );
+    onSeekTo(targetSec);
+  };
+
+  const seekFromClientXRef = useRef(seekFromClientX);
+  seekFromClientXRef.current = seekFromClientX;
+
+  useEffect(() => {
+    const handlePointerMove = (e: PointerEvent) => {
+      if (!scrubbingRef.current) return;
+      const viewport = scrollViewportRef.current;
+      if (viewport) {
+        const vpRect = viewport.getBoundingClientRect();
+        const edgeThreshold = 28;
+        if (e.clientX > vpRect.right - edgeThreshold) {
+          viewport.scrollLeft += 14;
+        } else if (e.clientX < vpRect.left + edgeThreshold) {
+          viewport.scrollLeft -= 14;
+        }
+      }
+      seekFromClientXRef.current(e.clientX);
+    };
+
+    const stopScrubbing = () => {
+      if (!scrubbingRef.current) return;
+      scrubbingRef.current = false;
+      setIsScrubbing(false);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', stopScrubbing);
+    window.addEventListener('pointercancel', stopScrubbing);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', stopScrubbing);
+      window.removeEventListener('pointercancel', stopScrubbing);
+    };
+  }, []);
+
+  const startScrub = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    scrubbingRef.current = true;
+    setIsScrubbing(true);
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // ignore if unsupported on synthetic event
     }
-    onSeekTo(Math.min(duration, Math.max(0, targetSec)));
+    seekFromClientX(e.clientX);
   };
 
   const handleEffectsDrop = (e: React.DragEvent<HTMLDivElement>) => {
@@ -126,15 +187,18 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
       e.dataTransfer.getData('text/plain')) as VideoEffectType;
     if (!effectType) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const relX = Math.max(0, e.clientX - rect.left);
-    let dropSec = relX / pxPerSec;
-    if (snapEnabled) {
-      dropSec = Math.round(dropSec * 10) / 10;
-    }
-    onDropEffectOnTrack(effectType, Math.min(duration, Math.max(0, dropSec)));
+    const dropSec = computeTimelineSeekSeconds(
+      e.clientX,
+      rect.left,
+      pxPerSec,
+      duration,
+      snapEnabled ? 0.1 : 0
+    );
+    onDropEffectOnTrack(effectType, dropSec);
   };
 
   const waveformCount = Math.max(80, Math.floor(totalW / 6));
+  const filmstripThumb = videoThumbnailUrl || SITE_MEDIA.heroKitchen.webp;
 
   return (
     <div className="flex flex-col h-full min-h-0 select-none">
@@ -365,25 +429,68 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
         </div>
 
         {/* Horizontally Scrollable Tracks Area */}
-        <div className="flex-1 overflow-x-auto overflow-y-hidden relative">
-          <div className="relative" style={{ width: totalW }}>
+        <div
+          ref={scrollViewportRef}
+          className="flex-1 overflow-x-auto overflow-y-hidden relative"
+        >
+          <div
+            ref={tracksAreaRef}
+            data-testid="timeline-tracks-area"
+            className={`relative ${isScrubbing ? 'cursor-ew-resize' : ''}`}
+            style={{ width: totalW }}
+          >
             {/* Playhead Needle */}
             <div
-              className="absolute top-0 bottom-0 w-0.5 bg-[#f4f1df] z-20 pointer-events-none"
+              data-testid="timeline-playhead-line"
+              className={`absolute top-0 bottom-0 w-0.5 z-30 pointer-events-none transition-colors ${
+                isScrubbing ? 'bg-[#c8f53b]' : 'bg-[#f4f1df]'
+              }`}
               style={{ left: playheadLeft }}
             >
-              <div className="w-2.5 h-2.5 -ml-[4px] rounded-sm bg-[#f4f1df]" />
+              <button
+                type="button"
+                role="slider"
+                aria-label="Timeline playhead"
+                aria-valuemin={0}
+                aria-valuemax={duration}
+                aria-valuenow={Number(currentTime.toFixed(2))}
+                data-testid="timeline-playhead-handle"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  startScrub(e);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    onSeekTo(Math.max(0, currentTime - (e.shiftKey ? 1 : 0.1)));
+                  } else if (e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    onSeekTo(Math.min(duration, currentTime + (e.shiftKey ? 1 : 0.1)));
+                  }
+                }}
+                title="Drag anywhere along timeline to move playhead"
+                className="pointer-events-auto absolute top-0 -left-3 w-6 h-5 flex items-start justify-center cursor-ew-resize touch-none focus:outline-none"
+              >
+                <span
+                  className={`w-3.5 h-3.5 rounded-sm border border-black/60 shadow transition-transform ${
+                    isScrubbing
+                      ? 'bg-[#c8f53b] scale-110'
+                      : 'bg-[#f4f1df] hover:bg-[#c8f53b]'
+                  }`}
+                />
+              </button>
             </div>
 
             {/* Time Ruler */}
             <div
-              onClick={handleTrackSeek}
-              className="h-5 border-b border-white/5 relative cursor-pointer text-[10px] font-mono text-zinc-500"
+              data-testid="timeline-ruler"
+              onPointerDown={startScrub}
+              className="h-5 border-b border-white/5 relative cursor-ew-resize touch-none text-[10px] font-mono text-zinc-500"
             >
               {tickMarks.map((s) => (
                 <span
                   key={s}
-                  className="absolute top-0.5 pl-1 border-l border-white/15 leading-none"
+                  className="absolute top-0.5 pl-1 border-l border-white/15 leading-none pointer-events-none"
                   style={{ left: s * pxPerSec }}
                 >
                   {formatRulerTime(s)}
@@ -393,13 +500,13 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
 
             {/* 1. Video Filmstrip Row */}
             <div
-              onClick={handleTrackSeek}
-              className={`h-7 border-b border-white/5 relative flex items-center overflow-hidden cursor-pointer ${
+              onPointerDown={startScrub}
+              className={`h-7 border-b border-white/5 relative flex items-center overflow-hidden cursor-ew-resize touch-none ${
                 prefs.videoVisible ? 'opacity-100' : 'opacity-35'
               }`}
             >
               <div
-                className="h-5 rounded-md border border-white/10 overflow-hidden flex"
+                className="h-5 rounded-md border border-white/10 overflow-hidden flex pointer-events-none"
                 style={{ width: Math.max(120, duration * pxPerSec) }}
               >
                 {Array.from({
@@ -407,7 +514,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                 }).map((_, idx) => (
                   <img
                     key={idx}
-                    src={SITE_MEDIA.heroKitchen.webp}
+                    src={filmstripThumb}
                     alt=""
                     loading="lazy"
                     className="w-10 h-full object-cover border-r border-black/40 shrink-0 opacity-80"
@@ -425,8 +532,8 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
               }}
               onDragLeave={() => setIsDragOverEffects(false)}
               onDrop={handleEffectsDrop}
-              onClick={handleTrackSeek}
-              className={`h-6 border-b border-white/5 relative flex items-center px-2 transition ${
+              onPointerDown={startScrub}
+              className={`h-6 border-b border-white/5 relative flex items-center px-2 transition cursor-ew-resize touch-none ${
                 isDragOverEffects
                   ? 'bg-[#c8f53b]/15 border-[#c8f53b]/40'
                   : 'bg-white/[0.015]'
@@ -445,6 +552,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                     <div
                       key={fx.id}
                       style={{ left, width }}
+                      onPointerDown={(ev) => ev.stopPropagation()}
                       onClick={(ev) => {
                         ev.stopPropagation();
                         onSeekTo(fx.start + 0.05);
@@ -470,9 +578,12 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
             </div>
 
             {/* 3. Sound FX Row */}
-            <div className="h-6 border-b border-white/5 relative flex items-center px-2">
+            <div
+              onPointerDown={startScrub}
+              className="h-6 border-b border-white/5 relative flex items-center px-2 cursor-ew-resize touch-none"
+            >
               {project.style.soundFx === 'none' ? (
-                <span className="text-[10px] text-zinc-500">
+                <span className="text-[10px] text-zinc-500 pointer-events-none">
                   Sounds when captions appear show here (Sound effects, or Surprise me)
                 </span>
               ) : (
@@ -482,7 +593,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                     <div
                       key={`sfx_${l.id}`}
                       style={{ left: s * pxPerSec }}
-                      className="absolute top-1 bottom-1 px-1.5 rounded bg-sky-500/20 border border-sky-400/40 text-[9px] font-mono text-sky-200 flex items-center"
+                      className="absolute top-1 bottom-1 px-1.5 rounded bg-sky-500/20 border border-sky-400/40 text-[9px] font-mono text-sky-200 flex items-center pointer-events-none"
                     >
                       {project.style.soundFx}
                     </div>
@@ -493,15 +604,15 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
 
             {/* 4. Sound Waveform Row */}
             <div
-              onClick={handleTrackSeek}
-              className={`h-7 border-b border-white/5 relative flex items-center gap-[3px] px-1 cursor-pointer ${
+              onPointerDown={startScrub}
+              className={`h-7 border-b border-white/5 relative flex items-center gap-[3px] px-1 cursor-ew-resize touch-none ${
                 prefs.soundMuted ? 'opacity-30' : ''
               }`}
             >
               {Array.from({ length: waveformCount }).map((_, i) => (
                 <div
                   key={i}
-                  className="w-[3px] bg-zinc-400/70 rounded-full shrink-0"
+                  className="w-[3px] bg-zinc-400/70 rounded-full shrink-0 pointer-events-none"
                   style={{
                     height: `${24 + Math.abs(Math.sin(i * 0.45) * 62 + ((i * 19) % 14))}%`,
                   }}
@@ -510,15 +621,18 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
             </div>
 
             {/* 5. Music Row */}
-            <div className="h-6 border-b border-white/5 relative flex items-center px-2">
+            <div
+              onPointerDown={startScrub}
+              className="h-6 border-b border-white/5 relative flex items-center px-2 cursor-ew-resize touch-none"
+            >
               {project.style.musicTrack === 'none' ? (
-                <span className="text-[10px] text-zinc-500">
+                <span className="text-[10px] text-zinc-500 pointer-events-none">
                   Drop music or a video here to use its sound
                 </span>
               ) : (
                 <div
                   style={{ width: Math.max(160, duration * pxPerSec * 0.92) }}
-                  className="h-4 rounded bg-purple-500/20 border border-purple-400/40 px-2 flex items-center text-[10px] text-purple-200 font-medium"
+                  className="h-4 rounded bg-purple-500/20 border border-purple-400/40 px-2 flex items-center text-[10px] text-purple-200 font-medium pointer-events-none"
                 >
                   Music · {project.style.musicTrack === 'lofi' ? 'Colombo Lo-Fi' : 'Creator Upbeat'}
                 </div>
@@ -526,7 +640,10 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
             </div>
 
             {/* 6. Lines Row */}
-            <div className="h-7 border-b border-white/5 relative">
+            <div
+              onPointerDown={startScrub}
+              className="h-7 border-b border-white/5 relative cursor-ew-resize touch-none"
+            >
               {project.lines.map((l: CaptionLine) => {
                 const s = l.words[0]?.start ?? 0;
                 const e = l.words[l.words.length - 1]?.end ?? s + 1;
@@ -536,6 +653,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                   <button
                     key={l.id}
                     type="button"
+                    onPointerDown={(ev) => ev.stopPropagation()}
                     onClick={() => {
                       onSelectLine(l.id);
                       if (cursorTool === 'cut') {
@@ -558,7 +676,10 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
             </div>
 
             {/* 7. Words Row */}
-            <div className="h-7 relative">
+            <div
+              onPointerDown={startScrub}
+              className="h-7 relative cursor-ew-resize touch-none"
+            >
               {project.lines.flatMap((l) =>
                 l.words.map((w, wIdx) => {
                   const left = w.start * pxPerSec;
@@ -568,6 +689,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                     <button
                       key={`${l.id}_w_${wIdx}`}
                       type="button"
+                      onPointerDown={(ev) => ev.stopPropagation()}
                       onClick={(ev) => {
                         onSelectLine(l.id);
                         onSeekTo(w.start + 0.02);
