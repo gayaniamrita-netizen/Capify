@@ -20,6 +20,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { normalizeSinhalaText } from '../../../shared/sinhalaNormalizer';
 import { SITE_MEDIA } from '../../constants/mediaAssets';
 import { getVideoEffectDef } from '../../utils/studioEffects';
 import type {
@@ -550,7 +551,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                         : 'bg-white/[0.08] hover:bg-white/15 text-zinc-200 border border-white/10'
                     }`}
                   >
-                    {l.words.map((w) => w.text).join(' ')}
+                    {l.words.map((w) => normalizeSinhalaText(w.text)).join(' ')}
                   </button>
                 );
               })}
@@ -583,7 +584,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                           : 'bg-white/[0.06] text-zinc-300 border border-white/10 hover:border-[#c8f53b]/50'
                       }`}
                     >
-                      {w.text}
+                      {normalizeSinhalaText(w.text)}
                     </button>
                   );
                 })

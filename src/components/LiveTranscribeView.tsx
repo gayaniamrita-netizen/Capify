@@ -12,6 +12,7 @@ import {
   Upload,
   Wand2,
 } from 'lucide-react';
+import { normalizeSinhalaText } from '../../shared/sinhalaNormalizer';
 import { SITE_MEDIA } from '../constants/mediaAssets';
 import { buildProviderRequestHeaders, getProviderMeta } from '../utils/aiProviderConfig';
 import { safeParseJsonResponse } from '../utils/api';
@@ -147,7 +148,7 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
     segEngine: LiveEngine,
     translation?: string
   ) => {
-    const cleaned = text.trim();
+    const cleaned = normalizeSinhalaText(text).trim();
     if (!cleaned) return;
     const nowSec = Math.max(0.2, (performance.now() - startTimeRef.current) / 1000);
     setSegments((prev) => {
@@ -267,10 +268,10 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
         if (msg.type === 'ready') {
           setStatusText('Listening live (Sinhala + English)');
         } else if (msg.type === 'interim') {
-          setInterimText(msg.text || '');
+          setInterimText(normalizeSinhalaText(msg.text || ''));
         } else if (msg.type === 'final') {
           setInterimText('');
-          appendFinalSegment(msg.text || '', 'gemini-live');
+          appendFinalSegment(normalizeSinhalaText(msg.text || ''), 'gemini-live');
         } else if (msg.type === 'error') {
           setErrorMsg(msg.message || 'Live transcription error');
           stopAllCapture();
@@ -393,14 +394,14 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const res = event.results[i];
-        const transcript = res[0].transcript;
+        const transcript = normalizeSinhalaText(res[0].transcript);
         if (res.isFinal) {
           appendFinalSegment(transcript, 'browser-speech');
         } else {
           interim += transcript;
         }
       }
-      setInterimText(interim);
+      setInterimText(normalizeSinhalaText(interim));
     };
 
     rec.onerror = (ev) => {
@@ -509,7 +510,7 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
   };
 
   const saveEditSegment = (id: string, nextText?: string) => {
-    const finalTxt = (nextText ?? editingValue).trim();
+    const finalTxt = normalizeSinhalaText(nextText ?? editingValue).trim();
     if (finalTxt) {
       setSegments((prev) =>
         prev.map((s) => (s.id === id ? { ...s, text: finalTxt } : s))

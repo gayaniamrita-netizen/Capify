@@ -146,8 +146,18 @@ export async function extractCompactWavFromArrayBuffer(
     }
 
     const mono16k = resampleFloat32(mono, audioBuffer.sampleRate, 16000);
-    const pcm16k = downsampleTo16kPCM(mono, audioBuffer.sampleRate, 16000);
-    const wavBuffer = encodeWav16k(pcm16k, 16000);
+    const wavSampleRate =
+      audioBuffer.sampleRate >= 24000 && mono.length / audioBuffer.sampleRate <= 400
+        ? 24000
+        : 16000;
+    const pcmForUpload = downsampleTo16kPCM(mono, audioBuffer.sampleRate, wavSampleRate);
+    let wavBuffer = encodeWav16k(pcmForUpload, wavSampleRate);
+    if (wavBuffer.byteLength > 20 * 1024 * 1024 && wavSampleRate !== 16000) {
+      wavBuffer = encodeWav16k(
+        downsampleTo16kPCM(mono, audioBuffer.sampleRate, 16000),
+        16000
+      );
+    }
     return {
       buffer: wavBuffer,
       mimeType: 'audio/wav',

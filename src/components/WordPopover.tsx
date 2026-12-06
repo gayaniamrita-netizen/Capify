@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Star, Volume2, X } from 'lucide-react';
+import { normalizeSinhalaText } from '../../shared/sinhalaNormalizer';
 import { transliterateSinglish } from '../utils/sinhala';
 import { speakWord } from '../utils/soundEngine';
 import type { CaptionWord } from '../types/capify';
@@ -23,10 +24,10 @@ export const WordPopover: React.FC<WordPopoverProps> = ({
   onToggleBigWord,
   onClose,
 }) => {
-  const [value, setValue] = useState(word.text);
+  const [value, setValue] = useState(() => normalizeSinhalaText(word.text));
 
   useEffect(() => {
-    setValue(word.text);
+    setValue(normalizeSinhalaText(word.text));
   }, [word.text]);
 
   const candidates = singlishEnabled ? transliterateSinglish(value) : [];
@@ -61,8 +62,8 @@ export const WordPopover: React.FC<WordPopoverProps> = ({
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
-            const pick = candidates[0] || value;
-            if (pick.trim()) onSave(pick.trim());
+            const pick = normalizeSinhalaText(candidates[0] || value).trim();
+            if (pick) onSave(pick);
           } else if (e.key === 'Escape') {
             onClose();
           }
@@ -77,7 +78,10 @@ export const WordPopover: React.FC<WordPopoverProps> = ({
             <button
               key={c}
               type="button"
-              onClick={() => onSave(c)}
+              onClick={() => {
+                const clean = normalizeSinhalaText(c).trim();
+                if (clean) onSave(clean);
+              }}
               className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-[#c8f53b] hover:text-black text-xs sinhala-text font-semibold transition"
             >
               {c}
@@ -137,7 +141,8 @@ export const WordPopover: React.FC<WordPopoverProps> = ({
         <button
           type="button"
           onClick={() => {
-            if (value.trim()) onSave(value.trim());
+            const clean = normalizeSinhalaText(value).trim();
+            if (clean) onSave(clean);
           }}
           className="px-3 py-1 rounded-lg bg-[#c8f53b] text-black font-bold text-xs"
         >

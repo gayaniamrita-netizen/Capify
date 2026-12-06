@@ -1,3 +1,4 @@
+import { normalizeSinhalaText } from '../../shared/sinhalaNormalizer';
 import { CAPTION_LOOKS, DEFAULT_STYLE } from '../constants/looks';
 import { canDrawVideoFrame } from './captions';
 import {
@@ -253,6 +254,7 @@ export function drawCaptionLineOnCanvas(
   const maxLineW = w * 0.84;
 
   const measureWord = (wd: CaptionWord, idxInFull: number, wordStyle: ProjectStyle) => {
+    const wordText = normalizeSinhalaText(wd.text);
     const isEmph = isCyanRise
       ? isWordCyanRiseEmphasized(wd, idxInFull, words)
       : idxInFull === bigWordIdxInFull;
@@ -274,9 +276,14 @@ export function drawCaptionLineOnCanvas(
         wdScale
     );
     const weightOverride = isCyanRise ? (isEmph ? 900 : 700) : undefined;
-    ctx.font = resolveWordFont(wd.text, wordStyle, sz, weightOverride);
+    ctx.font = resolveWordFont(wordText, wordStyle, sz, weightOverride);
+    if ('letterSpacing' in ctxAny) {
+      ctxAny.letterSpacing = SINHALA_CHAR_RE.test(wordText)
+        ? '0px'
+        : `${(wordStyle.letterSpacing ?? 0) * resScale}px`;
+    }
     return {
-      width: ctx.measureText(wd.text).width,
+      width: ctx.measureText(wordText).width,
       fontSize: sz,
       isBig: isEmph,
       cyanTargetScale,
@@ -348,13 +355,20 @@ export function drawCaptionLineOnCanvas(
 
     row.forEach((item) => {
       const { word: wd, width: ww, fontSize: fSize, isBig, cyanTargetScale, wordStyle } = item;
+      const wordText = normalizeSinhalaText(wd.text);
+      const safeLetterSpacing = SINHALA_CHAR_RE.test(wordText)
+        ? '0px'
+        : `${(wordStyle.letterSpacing ?? 0) * resScale}px`;
 
       if (isCyanRise) {
         const cyanState = computeCyanRiseWordFrameState(wd, isBig, time, wordStyle, w);
         const transformScale = isBig ? cyanState.scale / cyanTargetScale : 1;
 
         ctx.save();
-        ctx.font = resolveWordFont(wd.text, wordStyle, fSize, cyanState.fontWeight);
+        if ('letterSpacing' in ctxAny) {
+          ctxAny.letterSpacing = safeLetterSpacing;
+        }
+        ctx.font = resolveWordFont(wordText, wordStyle, fSize, cyanState.fontWeight);
         ctx.translate(x + ww / 2, y + cyanState.offsetY);
         ctx.scale(transformScale, transformScale);
         ctx.globalAlpha = opacityFrac * Math.max(0.75, lineAlphaMul) * cyanState.textAlpha;
@@ -368,7 +382,7 @@ export function drawCaptionLineOnCanvas(
         ctx.lineWidth = strokeW * 1.9 * resScale;
         ctx.strokeStyle = wordStyle.outlineColor || '#000000';
         ctx.lineJoin = 'round';
-        ctx.strokeText(wd.text, -ww / 2, 0);
+        ctx.strokeText(wordText, -ww / 2, 0);
 
         // 2. Normal words: pure white, subtle dark drop shadow, completely stable.
         //    Emphasized words: smooth electric cyan gradient + layered electric cyan outer glow.
@@ -388,11 +402,11 @@ export function drawCaptionLineOnCanvas(
           ctx.shadowOffsetX = 0;
           ctx.shadowOffsetY = 0;
           ctx.fillStyle = cyanGrad;
-          ctx.fillText(wd.text, -ww / 2, 0);
+          ctx.fillText(wordText, -ww / 2, 0);
 
           ctx.shadowColor = `rgba(125, 249, 255, ${(cyanState.glowAlpha * 0.72).toFixed(3)})`;
           ctx.shadowBlur = 9 * resScale;
-          ctx.fillText(wd.text, -ww / 2, 0);
+          ctx.fillText(wordText, -ww / 2, 0);
         } else {
           ctx.shadowColor = hexToRgba(
             wordStyle.shadowColor || '#000000',
@@ -402,7 +416,7 @@ export function drawCaptionLineOnCanvas(
           ctx.shadowOffsetX = 0;
           ctx.shadowOffsetY = 3 * resScale;
           ctx.fillStyle = wordStyle.textColor || '#ffffff';
-          ctx.fillText(wd.text, -ww / 2, 0);
+          ctx.fillText(wordText, -ww / 2, 0);
         }
 
         ctx.restore();
@@ -433,7 +447,10 @@ export function drawCaptionLineOnCanvas(
               : 1;
 
       ctx.save();
-      ctx.font = resolveWordFont(wd.text, wordStyle, fSize);
+      if ('letterSpacing' in ctxAny) {
+        ctxAny.letterSpacing = safeLetterSpacing;
+      }
+      ctx.font = resolveWordFont(wordText, wordStyle, fSize);
       ctx.translate(x + ww / 2, y + wordOffsetY);
       ctx.scale(scale, scale);
 
@@ -489,7 +506,7 @@ export function drawCaptionLineOnCanvas(
         ctx.shadowOffsetY = 0;
       } else if (shadowMode === '3d') {
         ctx.fillStyle = hexToRgba(wordStyle.shadowColor || '#000000', shadowAlpha);
-        ctx.fillText(wd.text, -ww / 2 + 3 * resScale, 4 * resScale);
+        ctx.fillText(wordText, -ww / 2 + 3 * resScale, 4 * resScale);
       }
 
       // Outline stroke
@@ -497,7 +514,7 @@ export function drawCaptionLineOnCanvas(
         ctx.lineWidth = wordStyle.strokeWidth * 1.9 * resScale;
         ctx.strokeStyle = wordStyle.outlineColor || '#000000';
         ctx.lineJoin = 'round';
-        ctx.strokeText(wd.text, -ww / 2, 0);
+        ctx.strokeText(wordText, -ww / 2, 0);
       }
 
       // Text or Big-word colour fill
@@ -540,7 +557,7 @@ export function drawCaptionLineOnCanvas(
       }
 
       ctx.fillStyle = fillStyle;
-      ctx.fillText(wd.text, -ww / 2, 0);
+      ctx.fillText(wordText, -ww / 2, 0);
 
       // Underline or Fill-up progressive sweep
       if (isActive && hlMode === 'underline') {
@@ -553,7 +570,7 @@ export function drawCaptionLineOnCanvas(
         ctx.rect(-ww / 2, -fSize, ww * Math.max(0.15, wordProgress), fSize * 2);
         ctx.clip();
         ctx.fillStyle = wordStyle.activeColor || '#c8f53b';
-        ctx.fillText(wd.text, -ww / 2, 0);
+        ctx.fillText(wordText, -ww / 2, 0);
         ctx.restore();
       }
 
@@ -761,14 +778,19 @@ export function drawEditorFrame(
   }
 
   if (project.style.customText) {
+    const cleanCustomText = normalizeSinhalaText(project.style.customText);
+    const ctxAny = ctx as CanvasRenderingContext2D & { letterSpacing?: string };
     ctx.save();
+    if ('letterSpacing' in ctxAny) {
+      ctxAny.letterSpacing = '0px';
+    }
     ctx.font = `700 ${Math.round(22 * (w / 540))}px "Plus Jakarta Sans", "Noto Sans Sinhala", sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(255,255,255,0.94)';
     ctx.shadowColor = 'rgba(0,0,0,0.85)';
     ctx.shadowBlur = 10;
     ctx.fillText(
-      project.style.customText,
+      cleanCustomText,
       w / 2,
       h * ((project.style.customTextPos || 14) / 100)
     );
@@ -859,13 +881,18 @@ export function drawHeroProgressiveCaption(
   ctx.font = `800 ${fontSize}px "Noto Sans Sinhala", "Plus Jakarta Sans", sans-serif`;
   ctx.textBaseline = 'middle';
 
+  const ctxAny = ctx as CanvasRenderingContext2D & { letterSpacing?: string };
+  if ('letterSpacing' in ctxAny) {
+    ctxAny.letterSpacing = '0px';
+  }
   const spacing = Math.round(8 * (w / 360));
   const maxLineW = w * 0.84;
   const rows: CaptionWord[][] = [[]];
   let curW = 0;
 
   for (const wd of words) {
-    const ww = ctx.measureText(wd.text).width;
+    const wordText = normalizeSinhalaText(wd.text);
+    const ww = ctx.measureText(wordText).width;
     if (rows[rows.length - 1].length > 0 && curW + ww + spacing > maxLineW) {
       rows.push([wd]);
       curW = ww;
@@ -892,14 +919,16 @@ export function drawHeroProgressiveCaption(
       look.sparkle && rIdx === rows.length - 1 ? fontSize * 0.72 : 0;
     const rowWidth =
       row.reduce(
-        (acc, wd, i) => acc + ctx.measureText(wd.text).width + (i > 0 ? spacing : 0),
+        (acc, wd, i) =>
+          acc + ctx.measureText(normalizeSinhalaText(wd.text)).width + (i > 0 ? spacing : 0),
         0
       ) + sparkleExtra;
     let x = (w - rowWidth) / 2;
     const y = startY + rIdx * lineH;
 
     row.forEach((wd) => {
-      const ww = ctx.measureText(wd.text).width;
+      const wordText = normalizeSinhalaText(wd.text);
+      const ww = ctx.measureText(wordText).width;
       const isActive = wd === activeWord;
       const scale = isActive ? bounce : 1;
 
@@ -935,7 +964,7 @@ export function drawHeroProgressiveCaption(
         ctx.lineWidth = 4.5;
         ctx.strokeStyle = look.strokeColor;
         ctx.lineJoin = 'round';
-        ctx.strokeText(wd.text, -ww / 2, 0);
+        ctx.strokeText(wordText, -ww / 2, 0);
       }
 
       if (isActive) {
@@ -944,7 +973,7 @@ export function drawHeroProgressiveCaption(
       }
 
       ctx.fillStyle = isActive ? look.activeColor : look.textColor;
-      ctx.fillText(wd.text, -ww / 2, 0);
+      ctx.fillText(wordText, -ww / 2, 0);
       ctx.restore();
 
       x += ww + spacing;

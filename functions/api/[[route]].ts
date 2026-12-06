@@ -1,6 +1,7 @@
 import {
   HttpStatusError,
   normalizeProviderId,
+  runProofreadSinhalaLines,
   runTestProvider,
   runTranscribeAudio,
   runTranscribeChunk,
@@ -149,6 +150,18 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         String(body.targetLanguage || 'en')
       );
       return jsonResponse({ translations });
+    }
+
+    if (request.method === 'POST' && subPath === 'proofread-sinhala') {
+      const body = (await request.json().catch(() => ({}))) as {
+        lines?: string[];
+      };
+      if (!Array.isArray(body.lines) || body.lines.length === 0) {
+        return jsonResponse({ error: 'lines array is required.' }, 400);
+      }
+      const cfg = buildConfig(request, env);
+      const corrected = await runProofreadSinhalaLines(cfg, body.lines);
+      return jsonResponse({ lines: corrected });
     }
 
     return jsonResponse({ error: 'API endpoint not found.' }, 404);

@@ -11,6 +11,10 @@ import {
   Timer,
   X,
 } from 'lucide-react';
+import {
+  normalizeSinhalaText,
+  normalizeSinhalaWordTokens,
+} from '../../shared/sinhalaNormalizer';
 import { buildProviderRequestHeaders, getProviderMeta } from '../utils/aiProviderConfig';
 import { safeParseJsonResponse } from '../utils/api';
 import { extractCompactWavFromFile } from '../utils/audioResample';
@@ -254,14 +258,15 @@ export const TranscribeModal: React.FC<TranscribeModalProps> = ({
       let lines: CaptionLine[] = [];
       segments.forEach((seg, segIdx) => {
         if (Array.isArray(seg.words) && seg.words.length > 0) {
-          for (let i = 0; i < seg.words.length; i += 4) {
-            const chunk = seg.words.slice(i, i + 4);
+          const cleanWords = normalizeSinhalaWordTokens(seg.words);
+          for (let i = 0; i < cleanWords.length; i += 4) {
+            const chunk = cleanWords.slice(i, i + 4);
             lines.push({
               id: `l_ai_${segIdx}_${i}_${Math.floor(seg.startSec * 100)}`,
               behindPerson: false,
               muted: false,
               words: chunk.map((w) => ({
-                text: w.text,
+                text: normalizeSinhalaText(w.text),
                 start: w.start,
                 end: w.end,
                 emphasized: w.emphasized,

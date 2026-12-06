@@ -1,3 +1,8 @@
+import {
+  normalizeSinhalaText,
+  normalizeSinhalaWordTokens,
+} from './sinhalaNormalizer';
+
 export type ProviderId =
   | 'capify-gemini'
   | 'gemini'
@@ -294,6 +299,99 @@ async function callGeminiRest(
   throw new HttpStatusError(502, lastMsg);
 }
 
+function normalizeGeminiModelId(raw?: string): string {
+  const m = (raw || '').trim();
+  if (!m || m === 'gemini-2.0-flash' || m === 'gemini-2.0-pro') {
+    return 'gemini-4-hydrogen';
+  }
+  return m;
+}
+
+function normalizeParsedSegments(segments: ParsedSegment[]): ParsedSegment[] {
+  return segments
+    .map((seg) => {
+      const cleanWords =
+        Array.isArray(seg.words) && seg.words.length > 0
+          ? normalizeSinhalaWordTokens(seg.words)
+          : undefined;
+      const text = cleanWords?.length
+        ? cleanWords.map((w) => w.text).join(' ')
+        : normalizeSinhalaText(seg.text || '');
+      return {
+        ...seg,
+        text,
+        ...(seg.translation ? { translation: normalizeSinhalaText(seg.translation) } : {}),
+        ...(cleanWords ? { words: cleanWords } : {}),
+      };
+    })
+    .filter((seg) => seg.text.trim().length > 0);
+}
+
+function reconcileSegmentWithRepairedText(
+  seg: ParsedSegment,
+  repairedRaw: string
+): ParsedSegment {
+  const cleaned = normalizeSinhalaText(repairedRaw || '').trim();
+  if (!cleaned) return seg;
+
+  const newTokens = normalizeSinhalaWordTokens(
+    cleaned
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((t) => ({ text: t }))
+  ).map((t) => t.text);
+
+  if (!newTokens.length) return seg;
+  const joined = newTokens.join(' ');
+
+  if (!seg.words || seg.words.length === 0) {
+    return { ...seg, text: joined };
+  }
+
+  if (newTokens.length === seg.words.length) {
+    return {
+      ...seg,
+      text: joined,
+      words: seg.words.map((w, idx) => ({
+        ...w,
+        text: newTokens[idx],
+      })),
+    };
+  }
+
+  const segStart = seg.words[0]?.start ?? seg.startSec;
+  const segEnd = Math.max(
+    segStart + newTokens.length * 0.14,
+    seg.words[seg.words.length - 1]?.end ?? seg.endSec
+  );
+  const totalSpan = Math.max(0.3, segEnd - segStart);
+  const totalWeight = newTokens.reduce((sum, tk) => sum + Math.max(2, tk.length), 0) || 1;
+  let cursor = segStart;
+
+  const redistributed: ParsedWord[] = newTokens.map((tk, idx) => {
+    const share = (Math.max(2, tk.length) / totalWeight) * totalSpan;
+    const st = Number(cursor.toFixed(2));
+    const en =
+      idx === newTokens.length - 1
+        ? Number(segEnd.toFixed(2))
+        : Number(Math.min(segEnd, cursor + share).toFixed(2));
+    cursor += share;
+    const matchedPrev = seg.words?.[Math.min(idx, (seg.words?.length || 1) - 1)];
+    return {
+      text: tk,
+      start: st,
+      end: Math.max(Number((st + 0.1).toFixed(2)), en),
+      ...(matchedPrev?.emphasized ? { emphasized: true, emphasisReason: matchedPrev.emphasisReason } : {}),
+    };
+  });
+
+  return {
+    ...seg,
+    text: joined,
+    words: redistributed,
+  };
+}
+
 async function transcribeWithOpenAiStyle(
   endpointBase: string,
   apiKey: string,
@@ -312,18 +410,22 @@ async function transcribeWithOpenAiStyle(
   form.append('file', new Blob([bytes.buffer as ArrayBuffer], { type: cleanMime }), `audio.${ext}`);
   form.append('model', model);
 
-  if (languageMode === 'sinhala') {
+  if (languageMode === 'sinhala' || languageMode === 'mixed' || languageMode === 'translate') {
     form.append('language', 'si');
   }
 
   const prompt = isChunk
-    ? 'Sinhala and English speech. Use Unicode Sinhala script (සිංහල) for Sinhala words and Latin script for English words.'
-    : 'Transcribe Sinhala speech in Unicode Sinhala script (සිංහල) and English words in English script.';
+    ? 'Sri Lankan Sinhala (සිංහල) and English speech. Use accurate Unicode Sinhala spelling (e.g. ආයුබෝවන්, කොහොමද, කොහේද, ගියේ, ඕනෑ, ඔයාලට, කියලා, කරන්න) and English words in Latin script.'
+    : 'Transcribe Sri Lankan Sinhala speech in accurate canonical Unicode Sinhala (e.g. ආයුබෝවන්, කොහොමද, කොහේද, ගියේ, ඕනෑ, ඔයාලට, නියමයි, හදමු, කියලා) and keep English words in Latin script.';
   form.append('prompt', prompt);
 
   const supportsVerbose =
     model.includes('whisper') || endpointBase.includes('groq.com');
   form.append('response_format', supportsVerbose ? 'verbose_json' : 'json');
+  if (supportsVerbose && !isChunk) {
+    form.append('timestamp_granularities[]', 'segment');
+    form.append('timestamp_granularities[]', 'word');
+  }
 
   const resp = await fetch(`${endpointBase}/audio/transcriptions`, {
     method: 'POST',
@@ -344,23 +446,53 @@ async function transcribeWithOpenAiStyle(
   const data = (await resp.json()) as {
     text?: string;
     segments?: { start?: number; end?: number; text?: string }[];
+    words?: { word?: string; start?: number; end?: number }[];
   };
 
-  const text = (data.text || '').trim();
+  const text = normalizeSinhalaText((data.text || '').trim());
+  if (!isChunk && Array.isArray(data.words) && data.words.length > 0) {
+    const cleanWords = normalizeSinhalaWordTokens(
+      data.words
+        .filter((w) => (w.word || '').trim().length > 0)
+        .map((w) => ({
+          text: (w.word || '').trim(),
+          start: Number((w.start ?? 0).toFixed(2)),
+          end: Number(Math.max((w.start ?? 0) + 0.1, w.end ?? (w.start ?? 0) + 0.25).toFixed(2)),
+        }))
+    );
+    if (cleanWords.length > 0) {
+      const segments: ParsedSegment[] = [];
+      for (let i = 0; i < cleanWords.length; i += 4) {
+        const chunk = cleanWords.slice(i, i + 4);
+        const startSec = chunk[0].start ?? 0;
+        const endSec = Math.max(startSec + 0.4, chunk[chunk.length - 1].end ?? startSec + 1.2);
+        segments.push({
+          startSec,
+          endSec,
+          text: chunk.map((w) => w.text).join(' '),
+          words: chunk,
+        });
+      }
+      return { transcript: text || segments.map((s) => s.text).join(' '), segments };
+    }
+  }
+
   if (Array.isArray(data.segments) && data.segments.length > 0) {
-    const segments: ParsedSegment[] = data.segments
-      .map((s) => ({
-        startSec: Number((s.start ?? 0).toFixed(2)),
-        endSec: Number(Math.max((s.start ?? 0) + 0.4, s.end ?? (s.start ?? 0) + 1.5).toFixed(2)),
-        text: (s.text || '').trim(),
-      }))
-      .filter((s) => s.text.length > 0);
+    const segments: ParsedSegment[] = normalizeParsedSegments(
+      data.segments
+        .map((s) => ({
+          startSec: Number((s.start ?? 0).toFixed(2)),
+          endSec: Number(Math.max((s.start ?? 0) + 0.4, s.end ?? (s.start ?? 0) + 1.5).toFixed(2)),
+          text: normalizeSinhalaText((s.text || '').trim()),
+        }))
+        .filter((s) => s.text.length > 0)
+    );
     return { transcript: text, segments };
   }
 
   return {
     transcript: text,
-    segments: isChunk ? [] : parseTimestampedTranscript(text, durationSec),
+    segments: isChunk ? [] : normalizeParsedSegments(parseTimestampedTranscript(text, durationSec)),
   };
 }
 
@@ -381,7 +513,7 @@ async function transcribeWithElevenLabs(
   form.append('file', new Blob([bytes.buffer as ArrayBuffer], { type: cleanMime }), `audio.${ext}`);
   form.append('model_id', model || 'scribe_v1');
   form.append('timestamps_granularity', 'word');
-  if (languageMode === 'sinhala') {
+  if (languageMode === 'sinhala' || languageMode === 'mixed' || languageMode === 'translate') {
     form.append('language_code', 'sin');
   }
 
@@ -405,41 +537,43 @@ async function transcribeWithElevenLabs(
     text?: string;
     words?: { text?: string; start?: number; end?: number; type?: string }[];
   };
-  const transcript = (data.text || '').trim();
+  const transcript = normalizeSinhalaText((data.text || '').trim());
   if (isChunk) {
     return { transcript, segments: [] };
   }
 
-  const spokenWords = (data.words || []).filter(
-    (w) => (!w.type || w.type === 'word') && (w.text || '').trim().length > 0
+  const spokenWords = normalizeSinhalaWordTokens(
+    (data.words || [])
+      .filter((w) => (!w.type || w.type === 'word') && (w.text || '').trim().length > 0)
+      .map((w) => ({
+        text: (w.text || '').trim(),
+        start: Number((w.start ?? 0).toFixed(2)),
+        end: Number(Math.max((w.start ?? 0) + 0.12, w.end ?? (w.start ?? 0) + 0.3).toFixed(2)),
+      }))
   );
   if (!spokenWords.length) {
     return {
       transcript,
-      segments: parseTimestampedTranscript(transcript, durationSec),
+      segments: normalizeParsedSegments(parseTimestampedTranscript(transcript, durationSec)),
     };
   }
 
   const segments: ParsedSegment[] = [];
-  for (let i = 0; i < spokenWords.length; i += 5) {
-    const chunk = spokenWords.slice(i, i + 5);
+  for (let i = 0; i < spokenWords.length; i += 4) {
+    const chunk = spokenWords.slice(i, i + 4);
     const startSec = Number((chunk[0].start ?? 0).toFixed(2));
     const endSec = Number(
-      Math.max(startSec + 0.5, chunk[chunk.length - 1].end ?? startSec + 1.5).toFixed(2)
+      Math.max(startSec + 0.45, chunk[chunk.length - 1].end ?? startSec + 1.4).toFixed(2)
     );
     segments.push({
       startSec,
       endSec,
-      text: chunk.map((w) => (w.text || '').trim()).join(' '),
-      words: chunk.map((w) => ({
-        text: (w.text || '').trim(),
-        start: Number((w.start ?? startSec).toFixed(2)),
-        end: Number(Math.max((w.start ?? startSec) + 0.12, w.end ?? startSec + 0.3).toFixed(2)),
-      })),
+      text: chunk.map((w) => w.text).join(' '),
+      words: chunk,
     });
   }
 
-  return { transcript, segments };
+  return { transcript, segments: normalizeParsedSegments(segments) };
 }
 
 async function translateStringsWithChat(
@@ -492,6 +626,167 @@ async function translateStringsWithChat(
   return [];
 }
 
+async function proofreadSinhalaStringsWithChat(
+  endpointBase: string,
+  apiKey: string,
+  model: string,
+  lines: string[]
+): Promise<string[]> {
+  const resp = await fetch(`${endpointBase}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0.1,
+      messages: [
+        {
+          role: 'system',
+          content:
+            `You are a native Sri Lankan Sinhala & English subtitle proofreader. Fix ONLY ASR spelling errors, broken Sinhala vowel signs, dotted circles, phonetic garbles (e.g. "ඕාක" -> "ඕනෑම" / "ඕන එක", "කොහ්ේද" -> "කොහේද", "ගියෙ" -> "ගියේ"), and split Sinhala syllables in each line into accurate, natural modern spoken Unicode Sinhala (NFC). Keep English words as English, do not summarize or drop words, and reply ONLY with JSON {"corrected": ["..."]} matching exact array length (${lines.length}).`,
+        },
+        {
+          role: 'user',
+          content: JSON.stringify(lines),
+        },
+      ],
+    }),
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text();
+    throw new HttpStatusError(
+      resp.status >= 400 && resp.status < 500 ? resp.status : 502,
+      formatApiErrorText(errText, `Sinhala proofread HTTP ${resp.status}`)
+    );
+  }
+
+  const json = (await resp.json()) as {
+    choices?: { message?: { content?: string } }[];
+  };
+  const content = (json.choices?.[0]?.message?.content || '').trim();
+  const cleanJson = content.replace(/^```json\s*/i, '').replace(/```$/, '').trim();
+  const parsed = JSON.parse(cleanJson) as { corrected?: string[] } | string[];
+  const arr = Array.isArray(parsed)
+    ? parsed
+    : parsed && Array.isArray(parsed.corrected)
+      ? parsed.corrected
+      : [];
+  return arr.map((s) => normalizeSinhalaText(String(s || '')));
+}
+
+export async function runProofreadSinhalaLines(
+  cfg: ProviderRequestConfig,
+  lines: string[]
+): Promise<string[]> {
+  if (!Array.isArray(lines) || lines.length === 0) {
+    throw new HttpStatusError(400, 'lines array is required.');
+  }
+
+  const cleanInput = lines.map((l) => normalizeSinhalaText(String(l || '')));
+  const effectiveCfg: ProviderRequestConfig =
+    cfg.provider === 'elevenlabs' && cfg.serverGeminiKey
+      ? { ...cfg, provider: 'capify-gemini' }
+      : cfg;
+
+  const key = resolveEffectiveKey(effectiveCfg);
+
+  if (effectiveCfg.provider === 'capify-gemini' || effectiveCfg.provider === 'gemini') {
+    const isServer = effectiveCfg.provider === 'capify-gemini';
+    const userModel = normalizeGeminiModelId(effectiveCfg.model);
+    const models = isServer
+      ? ['gemini-4-hydrogen', 'gemini-2.5-flash']
+      : [userModel === 'gemini-3.5-transcribe' ? 'gemini-4-hydrogen' : userModel, 'gemini-4-hydrogen', 'gemini-2.5-flash'];
+    const raw = await callGeminiRest(
+      key,
+      models,
+      [
+        {
+          parts: [
+            {
+              text:
+                `You are a native Sri Lankan Sinhala & English caption proofreader.\n` +
+                `Fix ONLY automatic speech-recognition errors in these Sinhala caption lines: fix broken Unicode vowel marks, phonetic misspellings (for example "ඕාක" -> "ඕන එක" or "ඕනෑම", "කොහ්ේද" -> "කොහේද", missing kombuwa/ispilla/pilla), split Sinhala syllables, and colloquial grammar typos while keeping the exact spoken meaning, line count (${cleanInput.length}), order, and any English words unchanged.\n` +
+                `Return ONLY a JSON array of ${cleanInput.length} strings in canonical NFC Unicode Sinhala:\n` +
+                `${JSON.stringify(cleanInput)}`,
+            },
+          ],
+        },
+      ],
+      {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: 'ARRAY',
+          items: { type: 'STRING' },
+        },
+      },
+      isServer
+    );
+    const parsed = JSON.parse(raw || '[]');
+    if (!Array.isArray(parsed) || parsed.length !== cleanInput.length) {
+      return cleanInput;
+    }
+    return parsed.map((s, idx) => normalizeSinhalaText(String(s || cleanInput[idx])));
+  }
+
+  if (effectiveCfg.provider === 'openai') {
+    const out = await proofreadSinhalaStringsWithChat(
+      'https://api.openai.com/v1',
+      key,
+      'gpt-4o-mini',
+      cleanInput
+    );
+    return out.length === cleanInput.length ? out : cleanInput;
+  }
+
+  if (effectiveCfg.provider === 'groq') {
+    const out = await proofreadSinhalaStringsWithChat(
+      'https://api.groq.com/openai/v1',
+      key,
+      'llama-3.3-70b-versatile',
+      cleanInput
+    );
+    return out.length === cleanInput.length ? out : cleanInput;
+  }
+
+  if (effectiveCfg.provider === 'elevenlabs') {
+    return cleanInput;
+  }
+
+  const safeBase = validateCustomEndpointUrl(effectiveCfg.customBaseUrl);
+  const out = await proofreadSinhalaStringsWithChat(
+    safeBase,
+    key,
+    effectiveCfg.model || 'gpt-4o-mini',
+    cleanInput
+  );
+  return out.length === cleanInput.length ? out : cleanInput;
+}
+
+async function applySinhalaProofreadToSegments(
+  cfg: ProviderRequestConfig,
+  segments: ParsedSegment[]
+): Promise<ParsedSegment[]> {
+  if (!segments.length) return segments;
+  const hasSinhala = segments.some((s) => /[\u0D80-\u0DFF]/.test(s.text));
+  if (!hasSinhala) return normalizeParsedSegments(segments);
+
+  try {
+    const repairedLines = await runProofreadSinhalaLines(
+      cfg,
+      segments.map((s) => s.text)
+    );
+    const merged = segments.map((seg, idx) =>
+      reconcileSegmentWithRepairedText(seg, repairedLines[idx] || seg.text)
+    );
+    return normalizeParsedSegments(merged);
+  } catch {
+    return normalizeParsedSegments(segments);
+  }
+}
+
 export async function runTranscribeAudio(
   cfg: ProviderRequestConfig,
   media: {
@@ -506,14 +801,21 @@ export async function runTranscribeAudio(
 
   if (cfg.provider === 'capify-gemini' || cfg.provider === 'gemini') {
     const isServer = cfg.provider === 'capify-gemini';
+    const preferred = normalizeGeminiModelId(cfg.model);
     const models = isServer
-      ? ['gemini-3.5-transcribe', 'gemini-4-hydrogen']
-      : [cfg.model || 'gemini-4-hydrogen', 'gemini-3.5-transcribe', 'gemini-4-hydrogen'];
+      ? ['gemini-4-hydrogen', 'gemini-3.5-transcribe']
+      : [preferred, 'gemini-4-hydrogen', 'gemini-3.5-transcribe'];
+
+    const sinhalaAccuracyRules =
+      `Strict Sinhala Unicode & spelling rules: ` +
+      `Write genuine, grammatically accurate Sri Lankan spoken Sinhala in canonical NFC Unicode (e.g. "කොහේද", "ගියේ", "ඕනෑ", "ඔයාලට", "කියලා", "කරන්න"). ` +
+      `NEVER output broken syllable fragments, orphan vowel signs, dotted circles (◌), vowel marks after independent vowels (like "ඕාක"), or stacked vowel marks (like "හ්ේද" or "හෙේද"). ` +
+      `Every entry in words[] MUST be a complete spoken word—never split a Sinhala word across two array items.`;
 
     const promptByMode =
       languageMode === 'sinhala'
-        ? `Transcribe this audio verbatim in Unicode Sinhala script (සිංහල) as natural caption phrases (2 to 5 words per segment). For every word include accurate start and end timestamps in seconds, and set emphasized=true ONLY when the speaker actually raises pitch, volume, vocal stress, or emotional intensity on that specific word (never emphasize an entire phrase or every word).`
-        : `Transcribe this audio verbatim. Keep Sinhala words in Unicode Sinhala script (සිංහල) and English words in English script. Group into natural short caption phrases (2 to 5 words per segment). For every word provide accurate start and end timestamps in seconds, and set emphasized=true ONLY when acoustic prosody shows genuine vocal stress (high pitch, louder volume, dramatic delivery, or key stressed word—never highlight entire sentences).`;
+        ? `Transcribe this Sri Lankan Sinhala audio verbatim in canonical Unicode Sinhala script (සිංහල) as natural short caption phrases (2 to 5 words per segment). ${sinhalaAccuracyRules} For every word include accurate start and end timestamps in seconds, and set emphasized=true ONLY when the speaker actually raises pitch, volume, vocal stress, or emotional intensity on that specific word (never emphasize an entire phrase or every word).`
+        : `Transcribe this Sri Lankan audio verbatim. Keep Sinhala words in accurate Unicode Sinhala script (සිංහල) and English loanwords in standard English script (e.g. recipe, video, TikTok, camera). Group into natural short caption phrases (2 to 5 words per segment). ${sinhalaAccuracyRules} For every word provide accurate start and end timestamps in seconds, and set emphasized=true ONLY when acoustic prosody shows genuine vocal stress (high pitch, louder volume, dramatic delivery, or key stressed word—never highlight entire sentences).`;
 
     let segments: ParsedSegment[] = [];
     let transcript = '';
@@ -570,42 +872,45 @@ export async function runTranscribeAudio(
         segments?: ParsedSegment[];
       };
       if (Array.isArray(parsed.segments) && parsed.segments.length > 0) {
-        segments = parsed.segments
-          .filter((s) => (s.text || '').trim().length > 0 || (s.words && s.words.length > 0))
-          .map((s) => {
-            const words = Array.isArray(s.words)
-              ? s.words
-                  .filter((w) => (w.text || '').trim().length > 0)
-                  .map((w) => {
-                    const st = Number(Math.max(0, w.start ?? s.startSec ?? 0).toFixed(2));
-                    const en = Number(Math.max(st + 0.12, w.end ?? st + 0.32).toFixed(2));
-                    return {
-                      text: w.text.trim(),
-                      start: st,
-                      end: en,
-                      emphasized: Boolean(w.emphasized),
-                      emphasisReason: w.emphasisReason?.trim() || undefined,
-                    };
-                  })
-              : undefined;
-            const phraseText =
-              (s.text || '').trim() ||
-              (words ? words.map((w) => w.text).join(' ') : '');
-            const segStart = Number(
-              (words?.[0]?.start ?? s.startSec ?? 0).toFixed(2)
-            );
-            const segEnd = Number(
-              Math.max(segStart + 0.35, words?.[words.length - 1]?.end ?? s.endSec ?? segStart + 1.2).toFixed(2)
-            );
-            return {
-              startSec: segStart,
-              endSec: segEnd,
-              text: phraseText,
-              words,
-            };
-          });
+        segments = normalizeParsedSegments(
+          parsed.segments
+            .filter((s) => (s.text || '').trim().length > 0 || (s.words && s.words.length > 0))
+            .map((s) => {
+              const rawWords = Array.isArray(s.words)
+                ? s.words
+                    .filter((w) => (w.text || '').trim().length > 0)
+                    .map((w) => {
+                      const st = Number(Math.max(0, w.start ?? s.startSec ?? 0).toFixed(2));
+                      const en = Number(Math.max(st + 0.12, w.end ?? st + 0.32).toFixed(2));
+                      return {
+                        text: w.text.trim(),
+                        start: st,
+                        end: en,
+                        emphasized: Boolean(w.emphasized),
+                        emphasisReason: w.emphasisReason?.trim() || undefined,
+                      };
+                    })
+                : undefined;
+              const words = rawWords ? normalizeSinhalaWordTokens(rawWords) : undefined;
+              const phraseText =
+                (words && words.length ? words.map((w) => w.text).join(' ') : '') ||
+                normalizeSinhalaText((s.text || '').trim());
+              const segStart = Number(
+                (words?.[0]?.start ?? s.startSec ?? 0).toFixed(2)
+              );
+              const segEnd = Number(
+                Math.max(segStart + 0.35, words?.[words.length - 1]?.end ?? s.endSec ?? segStart + 1.2).toFixed(2)
+              );
+              return {
+                startSec: segStart,
+                endSec: segEnd,
+                text: phraseText,
+                words,
+              };
+            })
+        );
         transcript =
-          (parsed.transcript || '').trim() ||
+          normalizeSinhalaText((parsed.transcript || '').trim()) ||
           segments.map((s) => s.text).join(' ');
       }
     } catch {
@@ -615,31 +920,36 @@ export async function runTranscribeAudio(
     if (!segments.length) {
       const fallbackPrompt =
         languageMode === 'sinhala'
-          ? 'Transcribe this audio verbatim in Unicode Sinhala script (සිංහල). Prefix each phrase or sentence with [MM:SS] timestamps. Return only the timestamped transcript.'
-          : 'Transcribe this audio verbatim. Speakers may speak Sinhala (use Unicode Sinhala script) and English (keep English words in Latin script, e.g. recipe, mix, subscribe). Prefix each phrase with [MM:SS] timestamps. Return only the timestamped transcript.';
+          ? `Transcribe this Sri Lankan audio verbatim in accurate canonical Unicode Sinhala script (සිංහල). Never break vowel signs or split Sinhala words mid-syllable. Prefix each phrase with [MM:SS] timestamps. Return only the timestamped transcript.`
+          : `Transcribe this Sri Lankan audio verbatim. Use accurate canonical Unicode Sinhala script for Sinhala words and Latin script for English words (e.g. recipe, mix, subscribe). Never break vowel signs or split Sinhala words mid-syllable. Prefix each phrase with [MM:SS] timestamps. Return only the timestamped transcript.`;
 
-      transcript = await callGeminiRest(
-        key,
-        models,
-        [
-          {
-            parts: [
-              { inlineData: { mimeType, data: audioBase64 } },
-              { text: fallbackPrompt },
-            ],
-          },
-        ],
-        undefined,
-        isServer
+      transcript = normalizeSinhalaText(
+        await callGeminiRest(
+          key,
+          models,
+          [
+            {
+              parts: [
+                { inlineData: { mimeType, data: audioBase64 } },
+                { text: fallbackPrompt },
+              ],
+            },
+          ],
+          undefined,
+          isServer
+        )
       );
-      segments = parseTimestampedTranscript(transcript, durationSec);
+      segments = normalizeParsedSegments(parseTimestampedTranscript(transcript, durationSec));
     }
+
+    segments = await applySinhalaProofreadToSegments(cfg, segments);
+    transcript = segments.map((s) => s.text).join(' ') || transcript;
 
     if (languageMode === 'translate' && segments.length > 0) {
       try {
         const translationsRaw = await callGeminiRest(
           key,
-          isServer ? ['gemini-4-hydrogen'] : [cfg.model || 'gemini-4-hydrogen'],
+          isServer ? ['gemini-4-hydrogen'] : [preferred || 'gemini-4-hydrogen'],
           [
             {
               parts: [
@@ -683,6 +993,8 @@ export async function runTranscribeAudio(
       languageMode,
       false
     );
+    result.segments = await applySinhalaProofreadToSegments(cfg, result.segments);
+    result.transcript = result.segments.map((s) => s.text).join(' ') || result.transcript;
     if (languageMode === 'translate' && result.segments.length > 0) {
       try {
         const translations = await translateStringsWithChat(
@@ -713,6 +1025,8 @@ export async function runTranscribeAudio(
       languageMode,
       false
     );
+    result.segments = await applySinhalaProofreadToSegments(cfg, result.segments);
+    result.transcript = result.segments.map((s) => s.text).join(' ') || result.transcript;
     if (languageMode === 'translate' && result.segments.length > 0) {
       try {
         const translations = await translateStringsWithChat(
@@ -733,7 +1047,7 @@ export async function runTranscribeAudio(
   }
 
   if (cfg.provider === 'elevenlabs') {
-    return await transcribeWithElevenLabs(
+    const result = await transcribeWithElevenLabs(
       key,
       cfg.model || 'scribe_v1',
       audioBase64,
@@ -742,10 +1056,13 @@ export async function runTranscribeAudio(
       languageMode,
       false
     );
+    result.segments = await applySinhalaProofreadToSegments(cfg, result.segments);
+    result.transcript = result.segments.map((s) => s.text).join(' ') || result.transcript;
+    return result;
   }
 
   const safeBase = validateCustomEndpointUrl(cfg.customBaseUrl);
-  return await transcribeWithOpenAiStyle(
+  const customRes = await transcribeWithOpenAiStyle(
     safeBase,
     key,
     cfg.model || 'whisper-large-v3',
@@ -755,6 +1072,9 @@ export async function runTranscribeAudio(
     languageMode,
     false
   );
+  customRes.segments = normalizeParsedSegments(customRes.segments);
+  customRes.transcript = customRes.segments.map((s) => s.text).join(' ') || customRes.transcript;
+  return customRes;
 }
 
 export async function runTranscribeChunk(
@@ -770,16 +1090,17 @@ export async function runTranscribeChunk(
 
   if (cfg.provider === 'capify-gemini' || cfg.provider === 'gemini') {
     const isServer = cfg.provider === 'capify-gemini';
+    const preferred = normalizeGeminiModelId(cfg.model);
     const models = isServer
-      ? ['gemini-3.5-transcribe', 'gemini-4-hydrogen', 'gemini-2.5-flash']
-      : [cfg.model || 'gemini-2.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+      ? ['gemini-4-hydrogen', 'gemini-3.5-transcribe', 'gemini-2.5-flash']
+      : [preferred, 'gemini-4-hydrogen', 'gemini-2.5-flash'];
 
     const prompt =
       languageMode === 'sinhala'
-        ? 'Transcribe this short spoken Sinhala audio clip verbatim into Unicode Sinhala script. If there is only silence or noise with no intelligible speech, output exactly: [SILENCE]'
-        : 'Transcribe this short spoken audio clip verbatim. Keep Sinhala words in Unicode Sinhala script and English words in English. If there is only silence or noise with no speech, output exactly: [SILENCE]';
+        ? 'Transcribe this short spoken Sri Lankan Sinhala audio clip verbatim into accurate canonical Unicode Sinhala script (never emit broken vowel signs or dotted circles). If there is only silence or noise with no intelligible speech, output exactly: [SILENCE]'
+        : 'Transcribe this short spoken Sri Lankan audio clip verbatim. Write Sinhala words in accurate canonical Unicode Sinhala script and English words in English. If there is only silence or noise with no speech, output exactly: [SILENCE]';
 
-    const text = await callGeminiRest(
+    const rawText = await callGeminiRest(
       key,
       models,
       [
@@ -793,6 +1114,7 @@ export async function runTranscribeChunk(
       undefined,
       isServer
     );
+    const text = normalizeSinhalaText(rawText);
 
     if (!text || text.includes('[SILENCE]') || text === '""') {
       return { text: '', translation: '' };
@@ -803,7 +1125,7 @@ export async function runTranscribeChunk(
       try {
         translation = await callGeminiRest(
           key,
-          isServer ? ['gemini-4-hydrogen', 'gemini-2.5-flash'] : [cfg.model || 'gemini-2.5-flash'],
+          isServer ? ['gemini-4-hydrogen', 'gemini-2.5-flash'] : [preferred || 'gemini-4-hydrogen'],
           [
             {
               parts: [
@@ -874,6 +1196,7 @@ export async function runTranscribeChunk(
     text = res.transcript;
   }
 
+  text = normalizeSinhalaText(text);
   if (!text || text.includes('[SILENCE]') || text === '""') {
     return { text: '', translation: '' };
   }

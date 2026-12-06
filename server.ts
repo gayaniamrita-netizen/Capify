@@ -8,12 +8,14 @@ import { GoogleGenAI, LiveServerMessage, Modality } from '@google/genai';
 import {
   HttpStatusError,
   normalizeProviderId,
+  runProofreadSinhalaLines,
   runTestProvider,
   runTranscribeAudio,
   runTranscribeChunk,
   runTranslateCaptions,
   type ProviderRequestConfig,
 } from './shared/aiProviders';
+import { normalizeSinhalaText } from './shared/sinhalaNormalizer';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -183,6 +185,24 @@ app.post('/api/translate-captions', async (req, res) => {
   }
 });
 
+app.post('/api/proofread-sinhala', async (req, res) => {
+  const { lines } = req.body ?? {};
+  if (!Array.isArray(lines) || lines.length === 0) {
+    res.status(400).json({ error: 'lines array is required.' });
+    return;
+  }
+
+  try {
+    const cfg = buildProviderConfig(req);
+    const corrected = await runProofreadSinhalaLines(cfg, lines);
+    res.json({ lines: corrected });
+  } catch (err: unknown) {
+    const status = err instanceof HttpStatusError ? err.status : 502;
+    const message = err instanceof Error ? err.message : 'Sinhala proofreading failed';
+    res.status(status).json({ error: message });
+  }
+});
+
 // Ensure unknown /api/* routes and body-parser / runtime errors always return JSON, never HTML.
 app.all('/api/*', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found.' });
@@ -239,20 +259,26 @@ wss.on('connection', async (clientWs) => {
                 | undefined;
 
               if (content?.interimInputTranscription?.text) {
-                clientWs.send(
-                  JSON.stringify({
-                    type: 'interim',
-                    text: content.interimInputTranscription.text,
-                  })
-                );
+                const clean = normalizeSinhalaText(content.interimInputTranscription.text);
+                if (clean) {
+                  clientWs.send(
+                    JSON.stringify({
+                      type: 'interim',
+                      text: clean,
+                    })
+                  );
+                }
               }
               if (content?.inputTranscription?.text) {
-                clientWs.send(
-                  JSON.stringify({
-                    type: 'final',
-                    text: content.inputTranscription.text,
-                  })
-                );
+                const clean = normalizeSinhalaText(content.inputTranscription.text);
+                if (clean) {
+                  clientWs.send(
+                    JSON.stringify({
+                      type: 'final',
+                      text: clean,
+                    })
+                  );
+                }
               }
             },
             onerror: (err: unknown) => {
@@ -313,18 +339,18 @@ wss.on('connection', async (clientWs) => {
         });
       } catch {
         try {
-          session = await connectLive(betaClient, 'gemini-3.8-live', {
+          session = await connectLive(betaClient, 'gemini-4-live', {
             responseModalities: [Modality.AUDIO],
             inputAudioTranscription: {},
             systemInstruction:
-              'You are a silent transcription listener. Never reply verbally; just listen.',
+              'You are a silent transcription listener for Sri Lankan Sinhala and English speech. Never reply verbally; just listen.',
           });
         } catch {
           session = await connectLive(betaClient, 'gemini-2.5-flash-native-audio-preview-09-2025', {
             responseModalities: [Modality.AUDIO],
             inputAudioTranscription: {},
             systemInstruction:
-              'You are a silent transcription listener. Never reply verbally; just listen.',
+              'You are a silent transcription listener for Sri Lankan Sinhala and English speech. Never reply verbally; just listen.',
           });
         }
       }

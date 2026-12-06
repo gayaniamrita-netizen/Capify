@@ -1,3 +1,8 @@
+import {
+  hasBrokenSinhalaUnicode,
+  normalizeSinhalaText,
+  normalizeSinhalaWordTokens,
+} from '../../shared/sinhalaNormalizer';
 import type { CaptionLine, CaptionWord, TranscriptSegment } from '../types/capify';
 
 export function findActiveLineAndWord(
@@ -106,7 +111,15 @@ export function transcriptTextToLines(
   endSec: number,
   wordsPerLine = 5
 ): CaptionLine[] {
-  const tokens = (text || '').trim().split(/\s+/).filter(Boolean);
+  const cleanedText = normalizeSinhalaText(text || '');
+  const rawTokens = cleanedText
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => ({ text: w }));
+  const tokens = normalizeSinhalaWordTokens(rawTokens)
+    .map((w) => w.text)
+    .filter(Boolean);
   if (!tokens.length) return [];
   const safeStart = Math.max(0, startSec);
   const safeEnd = Math.max(safeStart + tokens.length * 0.28, endSec);
@@ -166,5 +179,78 @@ export function canDrawVideoFrame(
   videoHeight: number
 ): boolean {
   return Boolean(hasVideoFile && readyState >= 2 && videoWidth > 0 && videoHeight > 0);
+}
+
+export function linesNeedSinhalaNormalization(lines: CaptionLine[]): boolean {
+  return lines.some((line) =>
+    line.words.some(
+      (w) => hasBrokenSinhalaUnicode(w.text) || normalizeSinhalaText(w.text) !== w.text
+    )
+  );
+}
+
+export function normalizeCaptionLines(lines: CaptionLine[]): CaptionLine[] {
+  return lines.map((line) => {
+    const cleanedWords = normalizeSinhalaWordTokens(line.words).map((w) => ({
+      ...w,
+      text: normalizeSinhalaText(w.text),
+    }));
+    return {
+      ...line,
+      words: cleanedWords.length > 0 ? cleanedWords : line.words,
+    };
+  });
+}
+
+export function reconcileCaptionLineText(
+  line: CaptionLine,
+  repairedText: string
+): CaptionLine {
+  const cleanText = normalizeSinhalaText(repairedText).trim();
+  if (!cleanText || !line.words.length) return line;
+
+  const newTokens = normalizeSinhalaWordTokens(
+    cleanText
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((t) => ({ text: t }))
+  ).map((w) => w.text);
+
+  if (!newTokens.length) return line;
+
+  if (newTokens.length === line.words.length) {
+    return {
+      ...line,
+      words: line.words.map((w, idx) => ({
+        ...w,
+        text: newTokens[idx],
+      })),
+    };
+  }
+
+  const lineStart = line.words[0].start;
+  const lineEnd = Math.max(lineStart + newTokens.length * 0.16, line.words[line.words.length - 1].end);
+  const span = Math.max(0.25, lineEnd - lineStart);
+  const step = span / newTokens.length;
+
+  return {
+    ...line,
+    words: newTokens.map((tok, idx) => {
+      const matchedOld =
+        line.words[Math.min(line.words.length - 1, Math.floor((idx / newTokens.length) * line.words.length))];
+      return {
+        text: tok,
+        start: Number((lineStart + idx * step).toFixed(2)),
+        end: Number((lineStart + (idx + 1) * step).toFixed(2)),
+        isBigWord: matchedOld?.isBigWord,
+        emphasized: matchedOld?.emphasized,
+        emphasisScore: matchedOld?.emphasisScore,
+        emphasisSource: matchedOld?.emphasisSource,
+        emphasisReason: matchedOld?.emphasisReason,
+        voicePitchHz: matchedOld?.voicePitchHz,
+        voiceEnergyDb: matchedOld?.voiceEnergyDb,
+      };
+    }),
+  };
 }
 

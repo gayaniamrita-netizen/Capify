@@ -1,3 +1,5 @@
+import { normalizeSinhalaText } from '../../shared/sinhalaNormalizer';
+
 interface CFWebSocket extends WebSocket {
   accept?: () => void;
 }
@@ -104,20 +106,26 @@ export async function onRequest(context: PagesWsContext): Promise<Response> {
             server.send(JSON.stringify({ type: 'ready' }));
           }
           if (msg.serverContent?.interimInputTranscription?.text) {
-            server.send(
-              JSON.stringify({
-                type: 'interim',
-                text: msg.serverContent.interimInputTranscription.text,
-              })
-            );
+            const clean = normalizeSinhalaText(msg.serverContent.interimInputTranscription.text);
+            if (clean) {
+              server.send(
+                JSON.stringify({
+                  type: 'interim',
+                  text: clean,
+                })
+              );
+            }
           }
           if (msg.serverContent?.inputTranscription?.text) {
-            server.send(
-              JSON.stringify({
-                type: 'final',
-                text: msg.serverContent.inputTranscription.text,
-              })
-            );
+            const clean = normalizeSinhalaText(msg.serverContent.inputTranscription.text);
+            if (clean) {
+              server.send(
+                JSON.stringify({
+                  type: 'final',
+                  text: clean,
+                })
+              );
+            }
           }
         } catch {
           // ignore

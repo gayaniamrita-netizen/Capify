@@ -1,3 +1,7 @@
+import {
+  normalizeSinhalaText,
+  normalizeSinhalaWordTokens,
+} from '../../shared/sinhalaNormalizer';
 import type { CaptionLine } from '../types/capify';
 
 export const SINGLISH_DICT: Record<string, string[]> = {
@@ -118,7 +122,7 @@ const INITIAL_VOWELS: Record<string, string> = {
 };
 
 export function transliterateSinglish(input: string): string[] {
-  const clean = (input || '').trim();
+  const clean = normalizeSinhalaText(input || '').trim();
   if (!clean) return [];
   if (/[\u0D80-\u0DFF]/.test(clean)) {
     return [clean];
@@ -249,7 +253,7 @@ const FM_SIGN_MAP: Record<string, string> = {
  * pre-base kombuwa reordering (ෙ, ේ, ො, ෝ, ෛ).
  */
 export function toFMAbhaya(text: string): string {
-  const chars = Array.from(text);
+  const chars = Array.from(normalizeSinhalaText(text || ''));
   let result = '';
   for (let i = 0; i < chars.length; i++) {
     const ch = chars[i];
@@ -332,11 +336,18 @@ export function parseScriptOrSubtitles(
   while ((match = cueRegex.exec(cleanedVtt)) !== null) {
     const start = parseTimestampToSeconds(match[1]);
     const end = Math.max(start + 0.2, parseTimestampToSeconds(match[2]));
-    const txt = match[3]
-      .replace(/<[^>]+>/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-    const ws = txt.split(' ').filter(Boolean);
+    const txt = normalizeSinhalaText(
+      match[3]
+        .replace(/<[^>]+>/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    );
+    const ws = normalizeSinhalaWordTokens(
+      txt
+        .split(' ')
+        .filter(Boolean)
+        .map((w) => ({ text: w }))
+    ).map((w) => w.text);
     if (!ws.length) continue;
     const step = (end - start) / ws.length;
     parsedLines.push({
@@ -352,7 +363,13 @@ export function parseScriptOrSubtitles(
   }
   if (parsedLines.length > 0) return parsedLines;
 
-  const tokens = trimmed.replace(/\n+/g, ' ').split(/\s+/).filter(Boolean);
+  const tokens = normalizeSinhalaWordTokens(
+    normalizeSinhalaText(trimmed)
+      .replace(/\n+/g, ' ')
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((w) => ({ text: w }))
+  ).map((w) => w.text);
   let cursor = 0.25;
   const safeWpl = Math.max(1, wordsPerLine);
   for (let i = 0; i < tokens.length; i += safeWpl) {

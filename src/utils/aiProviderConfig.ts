@@ -25,10 +25,10 @@ export const AI_PROVIDER_OPTIONS: AiProviderOption[] = [
     sinhalaNote: 'Live mic streaming + audio/video + Sinhala-English translation.',
     requiresKey: false,
     supportsLiveWs: true,
-    defaultModel: 'gemini-3.5-transcribe',
+    defaultModel: 'gemini-4-hydrogen',
     models: [
-      { id: 'gemini-3.5-transcribe', label: 'Gemini Transcribe (Recommended)' },
-      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
+      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Best for Sinhala)' },
+      { id: 'gemini-3.5-transcribe', label: 'Gemini 3.5 Transcribe' },
     ],
     keyPlaceholder: 'Managed by server environment',
   },
@@ -41,11 +41,11 @@ export const AI_PROVIDER_OPTIONS: AiProviderOption[] = [
     sinhalaNote: 'Strong Unicode Sinhala & mixed Singlish/English recognition.',
     requiresKey: true,
     supportsLiveWs: true,
-    defaultModel: 'gemini-2.5-flash',
+    defaultModel: 'gemini-4-hydrogen',
     models: [
-      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Fastest)' },
+      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Best for Sinhala)' },
+      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Fast)' },
       { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Highest accuracy)' },
-      { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' },
     ],
     keyPlaceholder: 'AIza...',
     keyHelpUrl: 'https://aistudio.google.com/apikey',
@@ -125,7 +125,7 @@ const BYOK_STORAGE_KEY = 'capify_ai_provider_v1';
 export const DEFAULT_AI_SETTINGS: AiProviderSettings = {
   provider: 'capify-gemini',
   apiKey: '',
-  model: 'gemini-3.5-transcribe',
+  model: 'gemini-4-hydrogen',
   customBaseUrl: '',
   rememberKeyOnDevice: true,
 };
@@ -143,13 +143,18 @@ export function loadSavedAiSettings(): AiProviderSettings {
     if (!raw) return DEFAULT_AI_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<AiProviderSettings>;
     const meta = getProviderMeta(parsed.provider || 'capify-gemini');
+    const savedModel =
+      typeof parsed.model === 'string' && parsed.model.trim()
+        ? parsed.model.trim()
+        : meta.defaultModel;
+    const migratedModel =
+      savedModel === 'gemini-2.0-flash' || savedModel === 'gemini-2.0-pro'
+        ? meta.defaultModel
+        : savedModel;
     return {
       provider: meta.id,
       apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
-      model:
-        typeof parsed.model === 'string' && parsed.model.trim()
-          ? parsed.model.trim()
-          : meta.defaultModel,
+      model: migratedModel,
       customBaseUrl:
         typeof parsed.customBaseUrl === 'string' ? parsed.customBaseUrl : '',
       rememberKeyOnDevice: parsed.rememberKeyOnDevice !== false,

@@ -43,11 +43,15 @@ import {
   SAMPLE_LINES,
   applyLookToProjectStyle,
 } from '../constants/looks';
+import { normalizeSinhalaText } from '../../shared/sinhalaNormalizer';
 import {
   computeProjectDuration,
   findActiveLineAndWord,
   joinWithNextLine,
+  linesNeedSinhalaNormalization,
+  normalizeCaptionLines,
   nudgeWordTiming,
+  reconcileCaptionLineText,
   splitLineAtWord,
 } from '../utils/captions';
 import { extractMonoPcmFromUrl } from '../utils/audioResample';
@@ -185,6 +189,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   const [showExport, setShowExport] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [translatingLayer, setTranslatingLayer] = useState(false);
+  const [fixingSinhala, setFixingSinhala] = useState(false);
   const [analyzingVoice, setAnalyzingVoice] = useState(false);
 
   const [history, setHistory] = useState<CaptionLine[][]>([project.lines]);
@@ -223,6 +228,19 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   useEffect(() => {
     setDuration(computeProjectDuration(project.lines, videoRef.current?.duration || 0));
   }, [project.lines]);
+
+  // Automatically repair broken Sinhala Unicode sequences (e.g. dotted circles / detached vowels)
+  // in previously saved projects without modifying user word timings.
+  useEffect(() => {
+    if (!linesNeedSinhalaNormalization(project.lines)) return;
+    const cleanedLines = normalizeCaptionLines(project.lines);
+    const updatedLayers = [...(project.layers || [])];
+    if (updatedLayers[0]) {
+      updatedLayers[0] = { ...updatedLayers[0], lines: cleanedLines };
+    }
+    onUpdateProject({ ...project, lines: cleanedLines, layers: updatedLayers });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.id, project.lines]);
 
   const effectiveAudioMuted =
     muted || Boolean(project.trackPrefs?.soundMuted);
@@ -760,6 +778,43 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     }
   };
 
+  const handleFixSinhalaCaptions = async () => {
+    if (!project.lines.length || fixingSinhala) return;
+    setFixingSinhala(true);
+    try {
+      const normalizedLines = normalizeCaptionLines(project.lines);
+      const lineTexts = normalizedLines.map((l) =>
+        l.words.map((w) => w.text).join(' ')
+      );
+      const resp = await fetch('/api/proofread-sinhala', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...buildProviderRequestHeaders(aiSettings),
+        },
+        body: JSON.stringify({ lines: lineTexts }),
+      });
+      const data = await safeParseJsonResponse<{ lines?: string[] }>(resp);
+      const repaired = Array.isArray(data.lines) ? data.lines : [];
+      const nextLines = normalizedLines.map((line, idx) =>
+        repaired[idx] ? reconcileCaptionLineText(line, repaired[idx]) : line
+      );
+      commitLines(nextLines);
+      onToast('Repaired Sinhala spelling & Unicode script');
+    } catch (err) {
+      const fallbackCleaned = normalizeCaptionLines(project.lines);
+      if (linesNeedSinhalaNormalization(project.lines)) {
+        commitLines(fallbackCleaned);
+      }
+      onToast(
+        err instanceof Error ? err.message : 'Sinhala repair failed',
+        'error'
+      );
+    } finally {
+      setFixingSinhala(false);
+    }
+  };
+
   const addNewLine = () => {
     const lastEnd = project.lines.slice(-1)[0]?.words.slice(-1)[0]?.end ?? 0;
     const s = Number((lastEnd + 0.2).toFixed(2));
@@ -1167,6 +1222,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       }}
       onAddLine={addNewLine}
       onOpenLive={onOpenLive}
+      onFixSinhala={() => void handleFixSinhalaCaptions()}
+      fixingSinhala={fixingSinhala}
       onClickWord={(lineId, wordIdx, rect) => {
         setSelectedWordKey(`${lineId}:${wordIdx}`);
         setPopoverState({ lineId, wordIdx, rect });
@@ -1692,12 +1749,14 @@ export const EditorShell: React.FC<EditorShellProps> = ({
           anchorRect={popoverState.rect}
           singlishEnabled={singlishEnabled}
           onSave={(newText) => {
+            const cleanWord = normalizeSinhalaText(newText).trim();
+            if (!cleanWord) return;
             const next = project.lines.map((l) => {
               if (l.id !== popoverState.lineId) return l;
               return {
                 ...l,
                 words: l.words.map((w, idx) =>
-                  idx === popoverState.wordIdx ? { ...w, text: newText } : w
+                  idx === popoverState.wordIdx ? { ...w, text: cleanWord } : w
                 ),
               };
             });

@@ -16,6 +16,10 @@ import {
   applyLookToProjectStyle,
   createDefaultProject,
 } from './constants/looks';
+import {
+  linesNeedSinhalaNormalization,
+  normalizeCaptionLines,
+} from './utils/captions';
 import { detectCyanRiseEmphasis } from './utils/cyanRiseEngine';
 import {
   clearSavedAiKeyFromDevice,
@@ -50,13 +54,32 @@ interface ToastItem {
 
 const STORAGE_KEY = 'capify_projects_v2';
 
+const sanitizeProjectSinhala = (proj: Project): Project => {
+  if (!proj || !Array.isArray(proj.lines) || !linesNeedSinhalaNormalization(proj.lines)) {
+    return proj;
+  }
+  const cleanedLines = normalizeCaptionLines(proj.lines);
+  const layers = Array.isArray(proj.layers)
+    ? proj.layers.map((lay, idx) =>
+        idx === 0
+          ? { ...lay, lines: cleanedLines }
+          : linesNeedSinhalaNormalization(lay.lines || [])
+            ? { ...lay, lines: normalizeCaptionLines(lay.lines) }
+            : lay
+      )
+    : proj.layers;
+  return { ...proj, lines: cleanedLines, layers };
+};
+
 function CapifyAppContent() {
   const [projects, setProjects] = useState<Project[]>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map(sanitizeProjectSinhala);
+        }
       }
     } catch {
       // ignore storage errors
@@ -145,9 +168,9 @@ function CapifyAppContent() {
               if (cloudProjects.length > 0) {
                 setProjects((prev) => {
                   const map = new Map<string, Project>();
-                  cloudProjects.forEach((p) => map.set(p.id, p));
+                  cloudProjects.forEach((p) => map.set(p.id, sanitizeProjectSinhala(p)));
                   prev.forEach((p) => {
-                    if (!map.has(p.id)) map.set(p.id, p);
+                    if (!map.has(p.id)) map.set(p.id, sanitizeProjectSinhala(p));
                   });
                   return Array.from(map.values()).sort((a, b) =>
                     b.updatedAt.localeCompare(a.updatedAt)

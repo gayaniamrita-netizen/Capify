@@ -11,6 +11,11 @@ import {
   AI_PROVIDER_OPTIONS,
   buildProviderRequestHeaders,
 } from './aiProviderConfig';
+import {
+  linesNeedSinhalaNormalization,
+  normalizeCaptionLines,
+  reconcileCaptionLineText,
+} from './captions';
 import { onRequest as cfApiOnRequest } from '../../functions/api/[[route]]';
 
 test('validateCustomEndpointUrl blocks private/loopback/non-HTTPS URLs and accepts valid HTTPS endpoints', () => {
@@ -102,4 +107,40 @@ test('Cloudflare Pages Function handler returns JSON for /api/health, 400 for mi
   assert.equal(notFoundResp.status, 404);
   const nfJson = (await notFoundResp.json()) as { error: string };
   assert.match(nfJson.error, /not found/i);
+
+  const proofreadValidationResp = await cfApiOnRequest({
+    request: new Request('https://capify.pages.dev/api/proofread-sinhala', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lines: [] }),
+    }),
+    env: {},
+    params: { route: ['proofread-sinhala'] },
+  });
+  assert.equal(proofreadValidationResp.status, 400);
+});
+
+test('normalizeCaptionLines and reconcileCaptionLineText repair Sinhala while preserving timing', () => {
+  const brokenLines = [
+    {
+      id: 'l_broken',
+      behindPerson: false,
+      muted: false,
+      words: [
+        { text: 'යන්න', start: 0.2, end: 0.7, emphasized: false },
+        { text: 'ඔබ', start: 0.7, end: 1.2, emphasized: false },
+        { text: 'ඕ\u0DCFක.', start: 1.2, end: 2.1, emphasized: true, isBigWord: true },
+      ],
+    },
+  ];
+  assert.equal(linesNeedSinhalaNormalization(brokenLines), true);
+  const normalized = normalizeCaptionLines(brokenLines);
+  assert.equal(normalized[0].words[2].text, 'ඕක.');
+  assert.equal(normalized[0].words[2].start, 1.2);
+  assert.equal(normalized[0].words[2].isBigWord, true);
+
+  const reconciled = reconcileCaptionLineText(normalized[0], 'යන්න ඔබ ඕනෑම');
+  assert.equal(reconciled.words.map((w) => w.text).join(' '), 'යන්න ඔබ ඕනෑම');
+  assert.equal(reconciled.words[2].emphasized, true);
+  assert.equal(reconciled.words[2].end, 2.1);
 });

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Mic, Plus, Trash2, UploadCloud, UserCheck } from 'lucide-react';
+import { Mic, Plus, Sparkles, Trash2, UploadCloud, UserCheck } from 'lucide-react';
+import { normalizeSinhalaText } from '../../../shared/sinhalaNormalizer';
 import { SITE_MEDIA } from '../../constants/mediaAssets';
 import { formatTime } from '../../utils/sinhala';
 import type { CaptionLine, Project } from '../../types/capify';
@@ -20,6 +21,8 @@ interface ProjectFilesPanelProps {
   onDeleteLine: (lineId: string) => void;
   onAddLine: () => void;
   onOpenLive: () => void;
+  onFixSinhala?: () => void;
+  fixingSinhala?: boolean;
   onClickWord: (lineId: string, wordIdx: number, rect: DOMRect) => void;
 }
 
@@ -39,6 +42,8 @@ export const ProjectFilesPanel: React.FC<ProjectFilesPanelProps> = ({
   onDeleteLine,
   onAddLine,
   onOpenLive,
+  onFixSinhala,
+  fixingSinhala = false,
   onClickWord,
 }) => {
   const [rightTab, setRightTab] = useState<'captions' | 'files'>('captions');
@@ -143,6 +148,18 @@ export const ProjectFilesPanel: React.FC<ProjectFilesPanelProps> = ({
               </span>
             </div>
             <div className="flex items-center gap-1">
+              {onFixSinhala && (
+                <button
+                  type="button"
+                  onClick={onFixSinhala}
+                  disabled={fixingSinhala || project.lines.length === 0}
+                  title="Fix Sinhala Unicode & grammar with AI"
+                  className="px-2 py-1 rounded-lg bg-[#c8f53b]/15 hover:bg-[#c8f53b] text-[#c8f53b] hover:text-black border border-[#c8f53b]/30 text-[11px] font-semibold transition flex items-center gap-1 disabled:opacity-45"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>{fixingSinhala ? 'Fixing...' : 'Fix Sinhala'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onOpenLive}
@@ -257,7 +274,7 @@ export const ProjectFilesPanel: React.FC<ProjectFilesPanelProps> = ({
                                 : 'bg-white/5 text-white hover:bg-white/15'
                           }`}
                         >
-                          {w.text}
+                          {normalizeSinhalaText(w.text)}
                         </button>
                       );
                     })}
