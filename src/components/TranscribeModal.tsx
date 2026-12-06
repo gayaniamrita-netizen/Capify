@@ -21,6 +21,10 @@ import {
   type CaptionStageId,
 } from '../utils/captionProgress';
 import { isPlayableMediaFile, transcriptTextToLines } from '../utils/captions';
+import {
+  analyzeAudioPcmForWords,
+  detectCyanRiseEmphasis,
+} from '../utils/cyanRiseEngine';
 import type { AiProviderSettings, CaptionLine, LanguageMode } from '../types/capify';
 
 interface TranscribeModalProps {
@@ -33,7 +37,18 @@ interface TranscribeModalProps {
 
 interface TranscribeAudioApiResponse {
   transcript?: string;
-  segments?: { startSec: number; endSec: number; text: string }[];
+  segments?: {
+    startSec: number;
+    endSec: number;
+    text: string;
+    words?: {
+      text: string;
+      start: number;
+      end: number;
+      emphasized?: boolean;
+      emphasisReason?: string;
+    }[];
+  }[];
 }
 
 function StageIcon({
@@ -236,9 +251,29 @@ export const TranscribeModal: React.FC<TranscribeModalProps> = ({
       setTimingPercent(40);
 
       const segments = data.segments || [];
-      const lines: CaptionLine[] = [];
-      segments.forEach((seg) => {
-        lines.push(...transcriptTextToLines(seg.text, seg.startSec, seg.endSec, 4));
+      let lines: CaptionLine[] = [];
+      segments.forEach((seg, segIdx) => {
+        if (Array.isArray(seg.words) && seg.words.length > 0) {
+          for (let i = 0; i < seg.words.length; i += 4) {
+            const chunk = seg.words.slice(i, i + 4);
+            lines.push({
+              id: `l_ai_${segIdx}_${i}_${Math.floor(seg.startSec * 100)}`,
+              behindPerson: false,
+              muted: false,
+              words: chunk.map((w) => ({
+                text: w.text,
+                start: w.start,
+                end: w.end,
+                emphasized: w.emphasized,
+                isBigWord: w.emphasized,
+                emphasisSource: w.emphasized ? 'ai' : undefined,
+                emphasisReason: w.emphasisReason,
+              })),
+            });
+          }
+        } else {
+          lines.push(...transcriptTextToLines(seg.text, seg.startSec, seg.endSec, 4));
+        }
       });
 
       if (!lines.length && data.transcript) {
@@ -255,6 +290,12 @@ export const TranscribeModal: React.FC<TranscribeModalProps> = ({
       if (!lines.length) {
         throw new Error('No Sinhala or English speech was detected in this file.');
       }
+
+      // Run real acoustic pitch + RMS + onset analysis combined with prosody/context
+      if (extracted?.mono16k) {
+        lines = analyzeAudioPcmForWords(extracted.mono16k, extracted.sampleRate, lines);
+      }
+      lines = detectCyanRiseEmphasis(lines, 'balanced');
 
       setTimingPercent(100);
       await new Promise((r) => window.setTimeout(r, 200));

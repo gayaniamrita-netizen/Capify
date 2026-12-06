@@ -4,7 +4,7 @@ export const CAPTION_LOOKS: CaptionLook[] = [
   { id: 'lime-star-pop', name: 'Lime Star Pop', category: 'Trending', text: '#ffffff', active: '#c8f53b', bg: 'rgba(0,0,0,0)', pill: false, stroke: '#000000', glow: 'rgba(200,245,59,0.55)', anim: 'pop', tilt: 0 },
   { id: 'premium-glow', name: 'Premium Glow', category: 'Glow', text: '#ffffff', active: '#ffffff', bg: 'rgba(0,0,0,0)', pill: false, stroke: '#000000', glow: 'rgba(255,255,255,0.75)', anim: 'glow', tilt: 0 },
   { id: 'sliding-violet-box', name: 'Sliding Violet Box', category: 'Bold', text: '#ffffff', active: '#ffffff', bg: '#7c3aed', pill: true, stroke: 'none', glow: 'rgba(124,58,237,0.5)', anim: 'slide', tilt: 0 },
-  { id: 'cyan-rise', name: 'Cyan Rise', category: 'Trending', text: '#e2e8f0', active: '#22d3ee', bg: 'rgba(0,0,0,0)', pill: false, stroke: '#083344', glow: 'rgba(34,211,238,0.6)', anim: 'rise', tilt: 0 },
+  { id: 'cyan-rise', name: 'Cyan Rise', category: 'Trending', text: '#ffffff', active: '#00d4ff', bg: 'rgba(0,0,0,0)', pill: false, stroke: '#000000', glow: 'rgba(0,212,255,0.82)', anim: 'rise', tilt: 0 },
   { id: 'impact-slam', name: 'Impact Slam', category: 'Bold', text: '#ffffff', active: '#facc15', bg: 'rgba(0,0,0,0)', pill: false, stroke: '#000000', glow: 'rgba(0,0,0,0.8)', anim: 'slam', tilt: -2 },
   { id: 'ember-wipe', name: 'Ember Wipe', category: 'Trending', text: '#fde68a', active: '#f97316', bg: 'rgba(0,0,0,0)', pill: false, stroke: '#431407', glow: 'rgba(249,115,22,0.65)', anim: 'pop', tilt: 0 },
   { id: 'tilted-sticker', name: 'Tilted Sticker', category: 'Bold', text: '#111111', active: '#111111', bg: '#c8f53b', pill: true, stroke: 'none', glow: 'rgba(0,0,0,0.4)', anim: 'pop', tilt: -4 },
@@ -241,6 +241,59 @@ export function createDefaultProject(name = 'Gameza demo', lines?: CaptionLine[]
       soundMuted: false,
       musicMuted: false,
     },
+  };
+}
+
+export function applyLookToProjectStyle(
+  look: CaptionLook,
+  currentStyle: ProjectStyle
+): ProjectStyle {
+  if (look.id === 'cyan-rise') {
+    return {
+      ...DEFAULT_STYLE,
+      ...currentStyle,
+      textColor: '#ffffff',
+      textColorMode: 'solid',
+      activeColor: '#00d4ff',
+      bigWordColor: '#00d4ff',
+      bigWordColorMode: 'colour',
+      bgColor: 'rgba(0,0,0,0)',
+      bgEnabled: false,
+      highlightMode: 'colour',
+      glowEnabled: true,
+      glowIntensity: 24,
+      strokeWidth: 4,
+      outlineColor: '#000000',
+      shadowMode: 'drop',
+      shadowColor: '#000000',
+      shadowOpacity: 92,
+      shadowSoftness: 85,
+      wordTiming: true,
+      cyanRiseScalePercent: currentStyle.cyanRiseScalePercent ?? 122,
+      cyanRiseIntensity: currentStyle.cyanRiseIntensity ?? 80,
+      cyanRiseDurationMs: currentStyle.cyanRiseDurationMs ?? 360,
+      cyanRiseOffsetPx: currentStyle.cyanRiseOffsetPx ?? 18,
+      cyanRiseSensitivity: currentStyle.cyanRiseSensitivity ?? 'balanced',
+    };
+  }
+
+  return {
+    ...DEFAULT_STYLE,
+    ...currentStyle,
+    textColor: look.text,
+    textColorMode: 'solid',
+    activeColor: look.active,
+    bigWordColor: look.active,
+    bigWordColorMode: 'colour',
+    bgColor: look.bg,
+    bgEnabled: look.pill,
+    highlightMode: look.pill ? 'fill' : look.anim === 'glow' ? 'glow' : 'colour',
+    glowEnabled: true,
+    glowIntensity: DEFAULT_STYLE.glowIntensity,
+    strokeWidth: look.stroke === 'none' ? 0 : 4,
+    outlineColor: look.stroke === 'none' ? DEFAULT_STYLE.outlineColor : look.stroke,
+    shadowOpacity: DEFAULT_STYLE.shadowOpacity,
+    shadowSoftness: DEFAULT_STYLE.shadowSoftness,
   };
 }
 

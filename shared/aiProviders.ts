@@ -14,11 +14,20 @@ export interface ProviderRequestConfig {
   serverGeminiKey?: string;
 }
 
+export interface ParsedWord {
+  text: string;
+  start: number;
+  end: number;
+  emphasized?: boolean;
+  emphasisReason?: string;
+}
+
 export interface ParsedSegment {
   startSec: number;
   endSec: number;
   text: string;
   translation?: string;
+  words?: ParsedWord[];
 }
 
 export class HttpStatusError extends Error {
@@ -422,6 +431,11 @@ async function transcribeWithElevenLabs(
       startSec,
       endSec,
       text: chunk.map((w) => (w.text || '').trim()).join(' '),
+      words: chunk.map((w) => ({
+        text: (w.text || '').trim(),
+        start: Number((w.start ?? startSec).toFixed(2)),
+        end: Number(Math.max((w.start ?? startSec) + 0.12, w.end ?? startSec + 0.3).toFixed(2)),
+      })),
     });
   }
 
@@ -493,35 +507,139 @@ export async function runTranscribeAudio(
   if (cfg.provider === 'capify-gemini' || cfg.provider === 'gemini') {
     const isServer = cfg.provider === 'capify-gemini';
     const models = isServer
-      ? ['gemini-3.5-transcribe', 'gemini-4-hydrogen', 'gemini-2.5-flash']
-      : [cfg.model || 'gemini-2.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-4-hydrogen'];
+      ? ['gemini-3.5-transcribe', 'gemini-4-hydrogen']
+      : [cfg.model || 'gemini-4-hydrogen', 'gemini-3.5-transcribe', 'gemini-4-hydrogen'];
 
     const promptByMode =
       languageMode === 'sinhala'
-        ? 'Transcribe this audio verbatim in Unicode Sinhala script (සිංහල). Prefix each phrase or sentence with [MM:SS] timestamps. Return only the timestamped transcript.'
-        : 'Transcribe this audio verbatim. Speakers may speak Sinhala (use Unicode Sinhala script) and English (keep English words in Latin script, e.g. recipe, mix, subscribe). Prefix each phrase with [MM:SS] timestamps. Return only the timestamped transcript.';
+        ? `Transcribe this audio verbatim in Unicode Sinhala script (සිංහල) as natural caption phrases (2 to 5 words per segment). For every word include accurate start and end timestamps in seconds, and set emphasized=true ONLY when the speaker actually raises pitch, volume, vocal stress, or emotional intensity on that specific word (never emphasize an entire phrase or every word).`
+        : `Transcribe this audio verbatim. Keep Sinhala words in Unicode Sinhala script (සිංහල) and English words in English script. Group into natural short caption phrases (2 to 5 words per segment). For every word provide accurate start and end timestamps in seconds, and set emphasized=true ONLY when acoustic prosody shows genuine vocal stress (high pitch, louder volume, dramatic delivery, or key stressed word—never highlight entire sentences).`;
 
-    const transcript = await callGeminiRest(
-      key,
-      models,
-      [
+    let segments: ParsedSegment[] = [];
+    let transcript = '';
+
+    try {
+      const jsonRaw = await callGeminiRest(
+        key,
+        models,
+        [
+          {
+            parts: [
+              { inlineData: { mimeType, data: audioBase64 } },
+              { text: promptByMode },
+            ],
+          },
+        ],
         {
-          parts: [
-            { inlineData: { mimeType, data: audioBase64 } },
-            { text: promptByMode },
-          ],
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: 'OBJECT',
+            properties: {
+              transcript: { type: 'STRING' },
+              segments: {
+                type: 'ARRAY',
+                items: {
+                  type: 'OBJECT',
+                  properties: {
+                    startSec: { type: 'NUMBER' },
+                    endSec: { type: 'NUMBER' },
+                    text: { type: 'STRING' },
+                    words: {
+                      type: 'ARRAY',
+                      items: {
+                        type: 'OBJECT',
+                        properties: {
+                          text: { type: 'STRING' },
+                          start: { type: 'NUMBER' },
+                          end: { type: 'NUMBER' },
+                          emphasized: { type: 'BOOLEAN' },
+                          emphasisReason: { type: 'STRING' },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
         },
-      ],
-      undefined,
-      isServer
-    );
+        isServer
+      );
+      const parsed = JSON.parse(jsonRaw || '{}') as {
+        transcript?: string;
+        segments?: ParsedSegment[];
+      };
+      if (Array.isArray(parsed.segments) && parsed.segments.length > 0) {
+        segments = parsed.segments
+          .filter((s) => (s.text || '').trim().length > 0 || (s.words && s.words.length > 0))
+          .map((s) => {
+            const words = Array.isArray(s.words)
+              ? s.words
+                  .filter((w) => (w.text || '').trim().length > 0)
+                  .map((w) => {
+                    const st = Number(Math.max(0, w.start ?? s.startSec ?? 0).toFixed(2));
+                    const en = Number(Math.max(st + 0.12, w.end ?? st + 0.32).toFixed(2));
+                    return {
+                      text: w.text.trim(),
+                      start: st,
+                      end: en,
+                      emphasized: Boolean(w.emphasized),
+                      emphasisReason: w.emphasisReason?.trim() || undefined,
+                    };
+                  })
+              : undefined;
+            const phraseText =
+              (s.text || '').trim() ||
+              (words ? words.map((w) => w.text).join(' ') : '');
+            const segStart = Number(
+              (words?.[0]?.start ?? s.startSec ?? 0).toFixed(2)
+            );
+            const segEnd = Number(
+              Math.max(segStart + 0.35, words?.[words.length - 1]?.end ?? s.endSec ?? segStart + 1.2).toFixed(2)
+            );
+            return {
+              startSec: segStart,
+              endSec: segEnd,
+              text: phraseText,
+              words,
+            };
+          });
+        transcript =
+          (parsed.transcript || '').trim() ||
+          segments.map((s) => s.text).join(' ');
+      }
+    } catch {
+      segments = [];
+    }
 
-    const segments = parseTimestampedTranscript(transcript, durationSec);
+    if (!segments.length) {
+      const fallbackPrompt =
+        languageMode === 'sinhala'
+          ? 'Transcribe this audio verbatim in Unicode Sinhala script (සිංහල). Prefix each phrase or sentence with [MM:SS] timestamps. Return only the timestamped transcript.'
+          : 'Transcribe this audio verbatim. Speakers may speak Sinhala (use Unicode Sinhala script) and English (keep English words in Latin script, e.g. recipe, mix, subscribe). Prefix each phrase with [MM:SS] timestamps. Return only the timestamped transcript.';
+
+      transcript = await callGeminiRest(
+        key,
+        models,
+        [
+          {
+            parts: [
+              { inlineData: { mimeType, data: audioBase64 } },
+              { text: fallbackPrompt },
+            ],
+          },
+        ],
+        undefined,
+        isServer
+      );
+      segments = parseTimestampedTranscript(transcript, durationSec);
+    }
+
     if (languageMode === 'translate' && segments.length > 0) {
       try {
         const translationsRaw = await callGeminiRest(
           key,
-          isServer ? ['gemini-4-hydrogen', 'gemini-2.5-flash'] : [cfg.model || 'gemini-2.5-flash', 'gemini-2.5-flash'],
+          isServer ? ['gemini-4-hydrogen'] : [cfg.model || 'gemini-4-hydrogen'],
           [
             {
               parts: [

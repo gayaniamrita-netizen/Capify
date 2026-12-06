@@ -1,8 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, X } from 'lucide-react';
+import { SITE_MEDIA } from '../constants/mediaAssets';
 import { buildSubtitleFile } from '../utils/sinhala';
 import { drawEditorFrame } from '../utils/canvasRenderer';
-import type { Project } from '../types/capify';
+import type { AspectRatio, Project } from '../types/capify';
+
+export function resolveExportDimensions(
+  aspectRatio: AspectRatio,
+  quality: '720p' | '1080p' | '2K' | '4K'
+): { w: number; h: number } {
+  const shortSide =
+    quality === '4K' ? 2160 : quality === '2K' ? 1440 : quality === '1080p' ? 1080 : 720;
+  if (aspectRatio === '9:16') {
+    return { w: shortSide, h: Math.round((shortSide * 16) / 9) };
+  }
+  if (aspectRatio === '1:1') {
+    return { w: shortSide, h: shortSide };
+  }
+  return { w: Math.round((shortSide * 16) / 9), h: shortSide };
+}
 
 interface ExportModalProps {
   project: Project;
@@ -30,8 +46,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [rendering, setRendering] = useState(false);
   const [progress, setProgress] = useState(0);
   const cleanupRef = useRef<(() => void) | null>(null);
+  const sampleBgRef = useRef<HTMLImageElement | null>(null);
 
   useEffect(() => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onerror = () => {
+      if (img.src && !img.src.endsWith(SITE_MEDIA.heroKitchen.fallback)) {
+        img.src = SITE_MEDIA.heroKitchen.fallback;
+      }
+    };
+    img.src = SITE_MEDIA.heroKitchen.webp;
+    sampleBgRef.current = img;
     return () => {
       cleanupRef.current?.();
       cleanupRef.current = null;
@@ -50,10 +76,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const startVideoExport = async () => {
-    const canvas = canvasRef.current;
+    const previewCanvas = canvasRef.current;
+    const dims = resolveExportDimensions(project.aspectRatio, quality);
+    const exportCanvas = document.createElement('canvas');
+    exportCanvas.width = dims.w;
+    exportCanvas.height = dims.h;
+
     if (
-      !canvas ||
-      typeof canvas.captureStream !== 'function' ||
+      !previewCanvas ||
+      typeof exportCanvas.captureStream !== 'function' ||
       typeof MediaRecorder === 'undefined'
     ) {
       onToast('Browser video recording not supported here — exporting SRT instead', 'error');
@@ -64,7 +95,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     setRendering(true);
     setProgress(0);
 
-    const canvasStream = canvas.captureStream(30);
+    // Paint initial frame synchronously before starting captureStream
+    drawEditorFrame(
+      exportCanvas,
+      project,
+      0,
+      videoRef.current,
+      hasVideoFile,
+      bgMode === 'video' ? null : bgMode,
+      sampleBgRef.current
+    );
+
+    const canvasStream = exportCanvas.captureStream(30);
     const tracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
     let exportVideo: HTMLVideoElement | null = null;
     let exportAudioCtx: AudioContext | null = null;
@@ -229,12 +271,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           : prog * safeDuration;
 
       drawEditorFrame(
-        canvas,
+        exportCanvas,
         project,
         t,
         exportVideo || videoRef.current,
         hasVideoFile,
-        bgMode === 'video' ? null : bgMode
+        bgMode === 'video' ? null : bgMode,
+        sampleBgRef.current
       );
       setProgress(Math.round(prog * 100));
 

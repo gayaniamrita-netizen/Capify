@@ -11,7 +11,12 @@ import { TranscribeModal } from './components/TranscribeModal';
 import { AccountAndAiModal } from './components/AccountAndAiModal';
 import { CAPIFY_LOGO_URL, OfflineIndicator } from './components/PWAInstallButton';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { CAPTION_LOOKS, createDefaultProject } from './constants/looks';
+import {
+  CAPTION_LOOKS,
+  applyLookToProjectStyle,
+  createDefaultProject,
+} from './constants/looks';
+import { detectCyanRiseEmphasis } from './utils/cyanRiseEngine';
 import {
   clearSavedAiKeyFromDevice,
   getProviderMeta,
@@ -236,18 +241,24 @@ function CapifyAppContent() {
     if (lookId) {
       const l = CAPTION_LOOKS.find((x) => x.id === lookId);
       if (l) {
+        const nextStyle = applyLookToProjectStyle(l, sample.style);
+        const nextLines =
+          l.id === 'cyan-rise'
+            ? detectCyanRiseEmphasis(
+                sample.lines,
+                nextStyle.cyanRiseSensitivity ?? 'balanced'
+              )
+            : sample.lines;
+        const nextLayers = [...(sample.layers || [])];
+        if (nextLayers[0]) {
+          nextLayers[0] = { ...nextLayers[0], lines: nextLines };
+        }
         sample = {
           ...sample,
           lookId: l.id,
-          style: {
-            ...sample.style,
-            textColor: l.text,
-            activeColor: l.active,
-            bgColor: l.bg,
-            bgEnabled: l.pill,
-            glowEnabled: true,
-            strokeWidth: l.stroke === 'none' ? 0 : 4,
-          },
+          style: nextStyle,
+          lines: nextLines,
+          layers: nextLayers,
         };
         handleUpdateProject(sample);
       }

@@ -85,14 +85,39 @@ export function encodeWav16k(pcm: Int16Array, sampleRate = 16000): ArrayBuffer {
   return buffer;
 }
 
+export function resampleFloat32(
+  input: Float32Array,
+  inputSampleRate: number,
+  targetSampleRate = 16000
+): Float32Array {
+  if (!input.length || inputSampleRate === targetSampleRate) return input;
+  const ratio = inputSampleRate / targetSampleRate;
+  const outputLength = Math.max(1, Math.floor(input.length / ratio));
+  const out = new Float32Array(outputLength);
+  for (let i = 0; i < outputLength; i++) {
+    const srcIndex = i * ratio;
+    const idx0 = Math.floor(srcIndex);
+    const idx1 = Math.min(idx0 + 1, input.length - 1);
+    const frac = srcIndex - idx0;
+    out[i] = input[idx0] * (1 - frac) + input[idx1] * frac;
+  }
+  return out;
+}
+
 /**
  * Extracts and downsamples the audio track from any browser-supported video or
- * audio File into a lightweight 16kHz mono WAV buffer (~1.9 MB/minute).
+ * audio File into a lightweight 16kHz mono WAV buffer (~1.9 MB/minute) plus Float32 PCM.
  * Returns null if browser decoding is unavailable for the codec.
  */
-export async function extractCompactWavFromFile(
-  file: File
-): Promise<{ buffer: ArrayBuffer; mimeType: string; durationSec: number } | null> {
+export async function extractCompactWavFromArrayBuffer(
+  rawBuffer: ArrayBuffer
+): Promise<{
+  buffer: ArrayBuffer;
+  mimeType: string;
+  durationSec: number;
+  mono16k: Float32Array;
+  sampleRate: number;
+} | null> {
   if (typeof window === 'undefined') return null;
   const AudioCtx =
     window.AudioContext ||
@@ -102,7 +127,6 @@ export async function extractCompactWavFromFile(
 
   let ctx: AudioContext | null = null;
   try {
-    const rawBuffer = await file.arrayBuffer();
     ctx = new AudioCtx();
     const audioBuffer = await ctx.decodeAudioData(rawBuffer.slice(0));
     const channels = audioBuffer.numberOfChannels;
@@ -121,12 +145,15 @@ export async function extractCompactWavFromFile(
       }
     }
 
+    const mono16k = resampleFloat32(mono, audioBuffer.sampleRate, 16000);
     const pcm16k = downsampleTo16kPCM(mono, audioBuffer.sampleRate, 16000);
     const wavBuffer = encodeWav16k(pcm16k, 16000);
     return {
       buffer: wavBuffer,
       mimeType: 'audio/wav',
       durationSec: Number.isFinite(audioBuffer.duration) ? audioBuffer.duration : 0,
+      mono16k,
+      sampleRate: 16000,
     };
   } catch {
     return null;
@@ -140,3 +167,37 @@ export async function extractCompactWavFromFile(
     }
   }
 }
+
+export async function extractCompactWavFromFile(
+  file: File
+): Promise<{
+  buffer: ArrayBuffer;
+  mimeType: string;
+  durationSec: number;
+  mono16k: Float32Array;
+  sampleRate: number;
+} | null> {
+  try {
+    const rawBuffer = await file.arrayBuffer();
+    return await extractCompactWavFromArrayBuffer(rawBuffer);
+  } catch {
+    return null;
+  }
+}
+
+export async function extractMonoPcmFromUrl(
+  mediaUrl: string
+): Promise<{ samples: Float32Array; sampleRate: number } | null> {
+  if (!mediaUrl || typeof fetch === 'undefined') return null;
+  try {
+    const resp = await fetch(mediaUrl);
+    if (!resp.ok) return null;
+    const rawBuffer = await resp.arrayBuffer();
+    const extracted = await extractCompactWavFromArrayBuffer(rawBuffer);
+    if (!extracted) return null;
+    return { samples: extracted.mono16k, sampleRate: extracted.sampleRate };
+  } catch {
+    return null;
+  }
+}
+

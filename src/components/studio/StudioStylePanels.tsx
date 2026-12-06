@@ -3,10 +3,15 @@ import {
   ChevronDown,
   ChevronUp,
   Shuffle,
+  Sparkles,
   Star,
   UserCheck,
 } from 'lucide-react';
 import { CAPTION_LOOKS, DEFAULT_STYLE } from '../../constants/looks';
+import {
+  isCyanRiseStyleActive,
+  type CyanRiseSensitivity,
+} from '../../utils/cyanRiseEngine';
 import { anchorToCoordinates } from '../../utils/studioEffects';
 import { ApplyScopeSelector } from './ApplyScopeSelector';
 import type {
@@ -34,6 +39,8 @@ interface ScopedPanelProps {
   onChangeScope: (scope: ApplyScope) => void;
   onPatchStyle: (patch: Partial<ProjectStyle>) => void;
   onSavePreset: () => void;
+  onAnalyzeVoiceEmphasis?: (sensitivity?: CyanRiseSensitivity) => void;
+  analyzingVoice?: boolean;
 }
 
 const LOOK_FILTER_CHIPS = [
@@ -177,11 +184,18 @@ export const StudioStylesPanel: React.FC<{
                       {specimen.top}
                     </span>
                     <span
-                      className="text-lg font-extrabold tracking-tight px-1.5 rounded"
+                      className={`tracking-tight px-1.5 rounded ${
+                        l.id === 'cyan-rise'
+                          ? 'text-[21px] font-black mt-0.5'
+                          : 'text-lg font-extrabold'
+                      }`}
                       style={{
-                        color: l.active,
+                        color: l.id === 'cyan-rise' ? '#00d4ff' : l.active,
                         backgroundColor: l.pill ? l.bg : 'transparent',
-                        textShadow: `0 0 14px ${l.glow}`,
+                        textShadow:
+                          l.id === 'cyan-rise'
+                            ? '0 0 16px rgba(0,212,255,0.9), 0 2px 4px rgba(0,0,0,0.95)'
+                            : `0 0 14px ${l.glow}`,
                         transform: l.tilt ? `rotate(${l.tilt}deg)` : undefined,
                       }}
                     >
@@ -850,12 +864,166 @@ export const StudioOutlineShadowPanel: React.FC<ScopedPanelProps> = ({
   );
 };
 
+const CyanRiseControlsBlock: React.FC<{
+  style: ProjectStyle;
+  onPatchStyle: (patch: Partial<ProjectStyle>) => void;
+  onAnalyzeVoiceEmphasis?: (sensitivity?: CyanRiseSensitivity) => void;
+  analyzingVoice?: boolean;
+}> = ({ style, onPatchStyle, onAnalyzeVoiceEmphasis, analyzingVoice }) => {
+  const sensitivityOpts: { id: CyanRiseSensitivity; label: string }[] = [
+    { id: 'selective', label: 'Selective' },
+    { id: 'balanced', label: 'Balanced' },
+    { id: 'expressive', label: 'Expressive' },
+  ];
+
+  return (
+    <div
+      data-testid="cyan-rise-controls"
+      className="rounded-xl border border-[#00d4ff]/35 bg-[#00d4ff]/[0.06] p-3.5 space-y-3.5"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <Sparkles className="w-3.5 h-3.5 text-[#00d4ff]" />
+          <span className="text-xs font-bold text-[#7df9ff]">
+            Cyan Rise Animation &amp; Voice
+          </span>
+        </div>
+        {onAnalyzeVoiceEmphasis && (
+          <button
+            type="button"
+            disabled={analyzingVoice}
+            onClick={() => onAnalyzeVoiceEmphasis(style.cyanRiseSensitivity || 'balanced')}
+            className="px-2.5 py-1 rounded-lg bg-[#00d4ff]/20 hover:bg-[#00d4ff]/30 border border-[#00d4ff]/45 text-[11px] font-semibold text-[#7df9ff] transition disabled:opacity-50"
+          >
+            {analyzingVoice ? 'Analyzing...' : 'Re-analyze voice'}
+          </button>
+        )}
+      </div>
+
+      <div>
+        <div className="text-[11px] text-zinc-300 mb-1.5">Voice emphasis detection</div>
+        <div className="grid grid-cols-3 gap-1.5">
+          {sensitivityOpts.map((opt) => {
+            const active = (style.cyanRiseSensitivity || 'balanced') === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  onPatchStyle({ cyanRiseSensitivity: opt.id });
+                  onAnalyzeVoiceEmphasis?.(opt.id);
+                }}
+                className={`py-1.5 rounded-lg text-[11px] font-semibold border transition ${
+                  active
+                    ? 'bg-[#00d4ff]/20 border-[#00d4ff] text-[#7df9ff]'
+                    : 'bg-black/40 border-white/10 text-zinc-300 hover:border-white/25'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div>
+        <div className="flex justify-between text-[11px] mb-1">
+          <span className="text-zinc-300">Emphasized word size</span>
+          <span className="font-mono text-[#7df9ff]">
+            {style.cyanRiseScalePercent ?? 122}%
+          </span>
+        </div>
+        <input
+          type="range"
+          aria-label="Cyan Rise emphasized word scale percentage"
+          min={110}
+          max={135}
+          step={1}
+          value={style.cyanRiseScalePercent ?? 122}
+          onChange={(e) =>
+            onPatchStyle({ cyanRiseScalePercent: parseInt(e.target.value, 10) })
+          }
+          className="w-full"
+        />
+      </div>
+
+      <div>
+        <div className="flex justify-between text-[11px] mb-1">
+          <span className="text-zinc-300">Cyan glow intensity</span>
+          <span className="font-mono text-[#7df9ff]">
+            {style.cyanRiseIntensity ?? 80}%
+          </span>
+        </div>
+        <input
+          type="range"
+          aria-label="Cyan Rise glow intensity"
+          min={15}
+          max={100}
+          step={5}
+          value={style.cyanRiseIntensity ?? 80}
+          onChange={(e) =>
+            onPatchStyle({ cyanRiseIntensity: parseInt(e.target.value, 10) })
+          }
+          className="w-full"
+        />
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <div className="flex justify-between text-[11px] mb-1">
+            <span className="text-zinc-300">Rise speed</span>
+            <span className="font-mono text-zinc-200">
+              {style.cyanRiseDurationMs ?? 360}ms
+            </span>
+          </div>
+          <input
+            type="range"
+            aria-label="Cyan Rise duration milliseconds"
+            min={220}
+            max={600}
+            step={20}
+            value={style.cyanRiseDurationMs ?? 360}
+            onChange={(e) =>
+              onPatchStyle({ cyanRiseDurationMs: parseInt(e.target.value, 10) })
+            }
+            className="w-full"
+          />
+        </div>
+
+        <div>
+          <div className="flex justify-between text-[11px] mb-1">
+            <span className="text-zinc-300">Rise lift</span>
+            <span className="font-mono text-zinc-200">
+              {style.cyanRiseOffsetPx ?? 18}px
+            </span>
+          </div>
+          <input
+            type="range"
+            aria-label="Cyan Rise lift offset pixels"
+            min={8}
+            max={28}
+            step={2}
+            value={style.cyanRiseOffsetPx ?? 18}
+            onChange={(e) =>
+              onPatchStyle({ cyanRiseOffsetPx: parseInt(e.target.value, 10) })
+            }
+            className="w-full"
+          />
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const StudioMotionPanel: React.FC<ScopedPanelProps> = ({
+  project,
   style,
   scope,
   onChangeScope,
   onPatchStyle,
   onSavePreset,
+  onAnalyzeVoiceEmphasis,
+  analyzingVoice,
 }) => {
   const wordsAppearOpts: { id: WordsAppearMode; label: string }[] = [
     { id: 'one', label: 'One' },
@@ -890,6 +1058,15 @@ export const StudioMotionPanel: React.FC<ScopedPanelProps> = ({
       />
 
       <div className="flex-1 overflow-y-auto p-4 space-y-5">
+        {isCyanRiseStyleActive(project.lookId) && (
+          <CyanRiseControlsBlock
+            style={style}
+            onPatchStyle={onPatchStyle}
+            onAnalyzeVoiceEmphasis={onAnalyzeVoiceEmphasis}
+            analyzingVoice={analyzingVoice}
+          />
+        )}
+
         <div>
           <div className="text-xs text-zinc-300 mb-2">Words appear</div>
           <div className="grid grid-cols-3 gap-2">
@@ -941,11 +1118,14 @@ export const StudioMotionPanel: React.FC<ScopedPanelProps> = ({
 };
 
 export const StudioBigWordPanel: React.FC<ScopedPanelProps> = ({
+  project,
   style,
   scope,
   onChangeScope,
   onPatchStyle,
   onSavePreset,
+  onAnalyzeVoiceEmphasis,
+  analyzingVoice,
 }) => {
   const freqOpts: { id: BigWordFrequency; label: string }[] = [
     { id: 'few', label: 'A few' },
@@ -978,6 +1158,15 @@ export const StudioBigWordPanel: React.FC<ScopedPanelProps> = ({
       />
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        {isCyanRiseStyleActive(project.lookId) && (
+          <CyanRiseControlsBlock
+            style={style}
+            onPatchStyle={onPatchStyle}
+            onAnalyzeVoiceEmphasis={onAnalyzeVoiceEmphasis}
+            analyzingVoice={analyzingVoice}
+          />
+        )}
+
         <div>
           <div className="text-xs text-zinc-300 mb-2">How many lines get one</div>
           <div className="grid grid-cols-3 gap-2">

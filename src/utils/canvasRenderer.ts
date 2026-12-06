@@ -1,6 +1,11 @@
 import { CAPTION_LOOKS, DEFAULT_STYLE } from '../constants/looks';
 import { canDrawVideoFrame } from './captions';
 import {
+  computeCyanRiseWordFrameState,
+  isCyanRiseStyleActive,
+  isWordCyanRiseEmphasized,
+} from './cyanRiseEngine';
+import {
   chunkLineWordsForMotion,
   computeVideoEffectTransform,
   resolveBigWordIndex,
@@ -17,6 +22,7 @@ import type {
 } from '../types/capify';
 
 export interface RenderCaptionStyle extends ProjectStyle {
+  lookId?: string;
   tilt?: number;
   anim?: 'pop' | 'glow' | 'slide' | 'rise' | 'slam';
 }
@@ -70,19 +76,20 @@ function buildFillPaint(
 function resolveWordFont(
   wordText: string,
   style: ProjectStyle,
-  scaledSize: number
+  scaledSize: number,
+  weightOverride?: number
 ): string {
   const weightNum =
-    style.fontWeight === 'heavy' ? 900 : style.fontWeight === 'medium' ? 600 : 800;
+    weightOverride ??
+    (style.fontWeight === 'heavy' ? 900 : style.fontWeight === 'medium' ? 600 : 800);
   const family = SINHALA_CHAR_RE.test(wordText)
     ? style.fontFamily || 'Noto Sans Sinhala'
     : style.latinFontFamily || style.fontFamily || 'Montserrat';
   return `${weightNum} ${scaledSize}px "${family}", "Noto Sans Sinhala", sans-serif`;
 }
 
-function hexToRgba(hex: string, alpha: number): string {
-  if (!hex.startsWith('#')) return hex;
-  const clean = hex.slice(1);
+function parseHexRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
   const full =
     clean.length === 3
       ? clean
@@ -90,9 +97,28 @@ function hexToRgba(hex: string, alpha: number): string {
           .map((c) => c + c)
           .join('')
       : clean.padEnd(6, '0').slice(0, 6);
-  const r = parseInt(full.slice(0, 2), 16) || 0;
-  const g = parseInt(full.slice(2, 4), 16) || 0;
-  const b = parseInt(full.slice(4, 6), 16) || 0;
+  return [
+    parseInt(full.slice(0, 2), 16) || 0,
+    parseInt(full.slice(2, 4), 16) || 0,
+    parseInt(full.slice(4, 6), 16) || 0,
+  ];
+}
+
+function lerpHexColor(fromHex: string, toHex: string, mix: number): string {
+  const m = Math.max(0, Math.min(1, mix));
+  if (m <= 0.001) return fromHex;
+  if (m >= 0.999) return toHex;
+  const [r1, g1, b1] = parseHexRgb(fromHex.startsWith('#') ? fromHex : '#ffffff');
+  const [r2, g2, b2] = parseHexRgb(toHex.startsWith('#') ? toHex : '#00d4ff');
+  const r = Math.round(r1 + (r2 - r1) * m);
+  const g = Math.round(g1 + (g2 - g1) * m);
+  const b = Math.round(b1 + (b2 - b1) * m);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  if (!hex.startsWith('#')) return hex;
+  const [r, g, b] = parseHexRgb(hex);
   return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha))})`;
 }
 
@@ -170,13 +196,18 @@ export function drawCaptionLineOnCanvas(
     return;
   }
 
-  const bigWordIdxInFull = options?.line
-    ? resolveBigWordIndex(
-        options.line,
-        options.lineIdx ?? 0,
-        mergedStyle.bigWordFrequency || 'some'
-      )
-    : -1;
+  const resScale = w / 540;
+  const activeLookId = style.lookId ?? options?.project?.lookId;
+  const isCyanRise = isCyanRiseStyleActive(activeLookId);
+
+  const bigWordIdxInFull =
+    !isCyanRise && options?.line
+      ? resolveBigWordIndex(
+          options.line,
+          options.lineIdx ?? 0,
+          mergedStyle.bigWordFrequency || 'some'
+        )
+      : -1;
 
   const lineStart = words[0]?.start ?? time;
   const lineElapsed = Math.max(0, time - lineStart);
@@ -185,7 +216,10 @@ export function drawCaptionLineOnCanvas(
   let lineAlphaMul = 1;
   let lineOffsetY = 0;
   let lineScaleMul = 1;
-  if (comesIn === 'fade') {
+  if (isCyanRise) {
+    // Keep Cyan Rise normal line delivery calm & crisp without distracting whole-line bounce/slide
+    lineAlphaMul = Math.min(1, 0.86 + (lineElapsed / 0.08) * 0.14);
+  } else if (comesIn === 'fade') {
     lineAlphaMul = Math.min(1, 0.72 + (lineElapsed / 0.12) * 0.28);
   } else if (comesIn === 'rise' || comesIn === 'slide-up') {
     const p = Math.min(1, lineElapsed / 0.16);
@@ -206,29 +240,47 @@ export function drawCaptionLineOnCanvas(
 
   const sizeMultiplier = (mergedStyle.fontSizePercent ?? 100) / 100;
   const baseFontSize = Math.round(
-    (mergedStyle.fontSize || 34) * sizeMultiplier * (w / 540)
+    (mergedStyle.fontSize || 34) * sizeMultiplier * resScale
   );
   ctx.textBaseline = 'middle';
 
   const ctxAny = ctx as CanvasRenderingContext2D & { letterSpacing?: string };
   if ('letterSpacing' in ctxAny && typeof mergedStyle.letterSpacing === 'number') {
-    ctxAny.letterSpacing = `${mergedStyle.letterSpacing}px`;
+    ctxAny.letterSpacing = `${mergedStyle.letterSpacing * resScale}px`;
   }
 
-  const spacing = (mergedStyle.wordSpacing || 10) * (w / 540);
+  const spacing = (mergedStyle.wordSpacing || 10) * resScale;
   const maxLineW = w * 0.84;
 
   const measureWord = (wd: CaptionWord, idxInFull: number, wordStyle: ProjectStyle) => {
-    const isBig = idxInFull === bigWordIdxInFull;
-    const wdScale = isBig ? 1.32 : 1;
+    const isEmph = isCyanRise
+      ? isWordCyanRiseEmphasized(wd, idxInFull, words)
+      : idxInFull === bigWordIdxInFull;
+    const cyanTargetScale = Math.max(
+      1.08,
+      Math.min(1.45, (wordStyle.cyanRiseScalePercent ?? 122) / 100)
+    );
+    const wdScale = isCyanRise
+      ? isEmph
+        ? cyanTargetScale
+        : 1
+      : isEmph
+        ? 1.32
+        : 1;
     const sz = Math.round(
-      ((wordStyle.fontSize || mergedStyle.fontSize || 34) *
+      (wordStyle.fontSize || mergedStyle.fontSize || 34) *
         ((wordStyle.fontSizePercent ?? 100) / 100) *
-        (w / 540)) *
+        resScale *
         wdScale
     );
-    ctx.font = resolveWordFont(wd.text, wordStyle, sz);
-    return { width: ctx.measureText(wd.text).width, fontSize: sz, isBig };
+    const weightOverride = isCyanRise ? (isEmph ? 900 : 700) : undefined;
+    ctx.font = resolveWordFont(wd.text, wordStyle, sz, weightOverride);
+    return {
+      width: ctx.measureText(wd.text).width,
+      fontSize: sz,
+      isBig: isEmph,
+      cyanTargetScale,
+    };
   };
 
   interface MeasuredWord {
@@ -237,6 +289,7 @@ export function drawCaptionLineOnCanvas(
     width: number;
     fontSize: number;
     isBig: boolean;
+    cyanTargetScale: number;
     wordStyle: ProjectStyle;
   }
 
@@ -256,6 +309,7 @@ export function drawCaptionLineOnCanvas(
       width: m.width,
       fontSize: m.fontSize,
       isBig: m.isBig,
+      cyanTargetScale: m.cyanTargetScale,
       wordStyle,
     };
     if (rows[rows.length - 1].length > 0 && curW + m.width + spacing > maxLineW) {
@@ -293,7 +347,69 @@ export function drawCaptionLineOnCanvas(
     const y = startY + rIdx * lineH;
 
     row.forEach((item) => {
-      const { word: wd, width: ww, fontSize: fSize, isBig, wordStyle } = item;
+      const { word: wd, width: ww, fontSize: fSize, isBig, cyanTargetScale, wordStyle } = item;
+
+      if (isCyanRise) {
+        const cyanState = computeCyanRiseWordFrameState(wd, isBig, time, wordStyle, w);
+        const transformScale = isBig ? cyanState.scale / cyanTargetScale : 1;
+
+        ctx.save();
+        ctx.font = resolveWordFont(wd.text, wordStyle, fSize, cyanState.fontWeight);
+        ctx.translate(x + ww / 2, y + cyanState.offsetY);
+        ctx.scale(transformScale, transformScale);
+        ctx.globalAlpha = opacityFrac * Math.max(0.75, lineAlphaMul) * cyanState.textAlpha;
+
+        // 1. Dark crisp outline (scaled for preview vs 1080p/4K export parity)
+        const strokeW = Math.max(1.5, wordStyle.strokeWidth ?? 4);
+        ctx.shadowColor = 'rgba(0,0,0,0.88)';
+        ctx.shadowBlur = 4 * resScale;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 2.5 * resScale;
+        ctx.lineWidth = strokeW * 1.9 * resScale;
+        ctx.strokeStyle = wordStyle.outlineColor || '#000000';
+        ctx.lineJoin = 'round';
+        ctx.strokeText(wd.text, -ww / 2, 0);
+
+        // 2. Normal words: pure white, subtle dark drop shadow, completely stable.
+        //    Emphasized words: smooth electric cyan gradient + layered electric cyan outer glow.
+        if (cyanState.isEmphasized && cyanState.hasActivated && cyanState.colorMix > 0.02) {
+          const cyanTop = lerpHexColor('#ffffff', '#80f4ff', cyanState.colorMix);
+          const cyanMid = lerpHexColor('#ffffff', wordStyle.activeColor || '#00d4ff', cyanState.colorMix);
+          const cyanBot = lerpHexColor('#ffffff', '#0099ff', cyanState.colorMix);
+
+          const cyanGrad = ctx.createLinearGradient(0, -fSize / 2, 0, fSize / 2);
+          cyanGrad.addColorStop(0, cyanTop);
+          cyanGrad.addColorStop(0.5, cyanMid);
+          cyanGrad.addColorStop(1, cyanBot);
+
+          // Layered electric cyan outer halo + crisp foreground pass
+          ctx.shadowColor = `rgba(0, 212, 255, ${cyanState.glowAlpha.toFixed(3)})`;
+          ctx.shadowBlur = 22 * resScale;
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = 0;
+          ctx.fillStyle = cyanGrad;
+          ctx.fillText(wd.text, -ww / 2, 0);
+
+          ctx.shadowColor = `rgba(125, 249, 255, ${(cyanState.glowAlpha * 0.72).toFixed(3)})`;
+          ctx.shadowBlur = 9 * resScale;
+          ctx.fillText(wd.text, -ww / 2, 0);
+        } else {
+          ctx.shadowColor = hexToRgba(
+            wordStyle.shadowColor || '#000000',
+            (wordStyle.shadowOpacity ?? 92) / 100
+          );
+          ctx.shadowBlur = 6 * resScale;
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = 3 * resScale;
+          ctx.fillStyle = wordStyle.textColor || '#ffffff';
+          ctx.fillText(wd.text, -ww / 2, 0);
+        }
+
+        ctx.restore();
+        x += ww + spacing;
+        return;
+      }
+
       const isActive = wordStyle.wordTiming
         ? time >= wd.start && time <= wd.end
         : true;
@@ -304,7 +420,7 @@ export function drawCaptionLineOnCanvas(
 
       let wordOffsetY = 0;
       if (isActive && comesIn === 'word-rise') {
-        wordOffsetY = (1 - Math.min(1, wordProgress * 3)) * 10;
+        wordOffsetY = (1 - Math.min(1, wordProgress * 3)) * 10 * resScale;
       }
 
       const scale =
@@ -327,8 +443,8 @@ export function drawCaptionLineOnCanvas(
         (hlMode === 'fill' && isActive && wordStyle.bgEnabled);
 
       if (showPill) {
-        const padX = 10 * (w / 540);
-        const padY = 6 * (w / 540);
+        const padX = 10 * resScale;
+        const padY = 6 * resScale;
         ctx.fillStyle = wordStyle.bgColor || '#7c3aed';
         ctx.beginPath();
         ctx.roundRect(
@@ -336,12 +452,12 @@ export function drawCaptionLineOnCanvas(
           -fSize / 2 - padY,
           ww + padX * 2,
           fSize + padY * 2,
-          wordStyle.bgRadius || 10
+          (wordStyle.bgRadius || 10) * resScale
         );
         ctx.fill();
       } else if (isActive && hlMode === 'fill' && !wordStyle.bgEnabled) {
-        const padX = 8 * (w / 540);
-        const padY = 4 * (w / 540);
+        const padX = 8 * resScale;
+        const padY = 4 * resScale;
         ctx.fillStyle = hexToRgba(wordStyle.activeColor || '#c8f53b', 0.24);
         ctx.beginPath();
         ctx.roundRect(
@@ -349,36 +465,36 @@ export function drawCaptionLineOnCanvas(
           -fSize / 2 - padY,
           ww + padX * 2,
           fSize + padY * 2,
-          wordStyle.bgRadius || 8
+          (wordStyle.bgRadius || 8) * resScale
         );
         ctx.fill();
       }
 
-      // Shadow setup
+      // Shadow setup (scaled cleanly with canvas resolution)
       const shadowMode = wordStyle.shadowMode ?? 'drop';
       const shadowAlpha = (wordStyle.shadowOpacity ?? 88) / 100;
-      const shadowBlurPx = ((wordStyle.shadowSoftness ?? 100) / 100) * 18;
+      const shadowBlurPx = ((wordStyle.shadowSoftness ?? 100) / 100) * 18 * resScale;
       if (shadowMode === 'drop') {
         ctx.shadowColor = hexToRgba(wordStyle.shadowColor || '#000000', shadowAlpha);
-        ctx.shadowBlur = Math.max(2, shadowBlurPx * 0.65);
+        ctx.shadowBlur = Math.max(2 * resScale, shadowBlurPx * 0.65);
         ctx.shadowOffsetX = 0;
-        ctx.shadowOffsetY = 3 * (w / 540);
+        ctx.shadowOffsetY = 3 * resScale;
       } else if (shadowMode === 'glow' || (wordStyle.glowEnabled && isActive && hlMode === 'glow')) {
         ctx.shadowColor =
           hlMode === 'glow' && isActive
             ? wordStyle.activeColor || '#c8f53b'
             : hexToRgba(wordStyle.shadowColor || wordStyle.activeColor || '#c8f53b', shadowAlpha);
-        ctx.shadowBlur = Math.max(8, shadowBlurPx);
+        ctx.shadowBlur = Math.max(8 * resScale, shadowBlurPx);
         ctx.shadowOffsetX = 0;
         ctx.shadowOffsetY = 0;
       } else if (shadowMode === '3d') {
         ctx.fillStyle = hexToRgba(wordStyle.shadowColor || '#000000', shadowAlpha);
-        ctx.fillText(wd.text, -ww / 2 + 3, 4);
+        ctx.fillText(wd.text, -ww / 2 + 3 * resScale, 4 * resScale);
       }
 
       // Outline stroke
       if ((wordStyle.strokeWidth ?? 0) > 0 && !showPill) {
-        ctx.lineWidth = wordStyle.strokeWidth * 1.9;
+        ctx.lineWidth = wordStyle.strokeWidth * 1.9 * resScale;
         ctx.strokeStyle = wordStyle.outlineColor || '#000000';
         ctx.lineJoin = 'round';
         ctx.strokeText(wd.text, -ww / 2, 0);
@@ -428,9 +544,9 @@ export function drawCaptionLineOnCanvas(
 
       // Underline or Fill-up progressive sweep
       if (isActive && hlMode === 'underline') {
-        ctx.shadowBlur = 6;
+        ctx.shadowBlur = 6 * resScale;
         ctx.fillStyle = wordStyle.activeColor || '#c8f53b';
-        ctx.fillRect(-ww / 2, fSize / 2 + 2, ww, Math.max(3, fSize * 0.09));
+        ctx.fillRect(-ww / 2, fSize / 2 + 2 * resScale, ww, Math.max(3 * resScale, fSize * 0.09));
       } else if (isActive && hlMode === 'fill-up') {
         ctx.save();
         ctx.beginPath();
@@ -565,6 +681,7 @@ export function drawEditorFrame(
   const resolvedBaseStyle = resolveEffectiveStyle(project, activePrimaryLine?.id);
   const renderStyle: RenderCaptionStyle = {
     ...resolvedBaseStyle,
+    lookId: look.id,
     tilt: look.tilt,
     anim: look.anim,
   };
@@ -630,6 +747,7 @@ export function drawEditorFrame(
           time,
           {
             ...renderStyle,
+            lookId: undefined,
             fontSize: Math.max(18, Math.round(renderStyle.fontSize * 0.68)),
             textColor: '#e4e4e7',
             activeColor: '#ffffff',

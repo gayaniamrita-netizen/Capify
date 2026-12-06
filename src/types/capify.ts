@@ -95,6 +95,12 @@ export interface CaptionWord {
   end: number;
   confidence?: number;
   isBigWord?: boolean;
+  emphasized?: boolean;
+  emphasisScore?: number;
+  emphasisSource?: 'audio' | 'ai' | 'prosody' | 'manual';
+  emphasisReason?: string;
+  voicePitchHz?: number;
+  voiceEnergyDb?: number;
 }
 
 export interface CaptionLine {
@@ -176,6 +182,11 @@ export interface ProjectStyle {
   customTextPos: number;
   soundFx: 'none' | 'pop' | 'click' | 'whoosh';
   musicTrack: 'none' | 'lofi' | 'upbeat';
+  cyanRiseScalePercent?: number;
+  cyanRiseIntensity?: number;
+  cyanRiseDurationMs?: number;
+  cyanRiseOffsetPx?: number;
+  cyanRiseSensitivity?: 'selective' | 'balanced' | 'expressive';
 }
 
 export interface StudioTrackPrefs {
@@ -209,6 +220,7 @@ export interface TranscriptSegment {
   endSec: number;
   isFinal: boolean;
   engine: LiveEngine;
+  words?: CaptionWord[];
 }
 
 export type AiProviderId =

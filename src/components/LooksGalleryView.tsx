@@ -78,6 +78,7 @@ export const LooksGalleryView: React.FC<LooksGalleryViewProps> = ({ onSelectLook
                   }}
                 />
                 {(() => {
+                  const isCyanRise = l.id === 'cyan-rise';
                   const nonPillText =
                     l.pill && /^#1[0-9a-f]{5}$/i.test(l.text) ? '#ffffff' : l.text;
                   return (
@@ -85,18 +86,33 @@ export const LooksGalleryView: React.FC<LooksGalleryViewProps> = ({ onSelectLook
                       className="relative z-10 text-center sinhala-text font-bold text-base drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]"
                       style={{ transform: `rotate(${l.tilt}deg)` }}
                     >
-                      <span style={{ color: nonPillText }}>ඔයාගේ </span>
+                      <span style={{ color: isCyanRise ? '#ffffff' : nonPillText }}>
+                        ඔයාගේ{' '}
+                      </span>
                       <span
-                        className="px-2 py-0.5 rounded-md"
+                        className={`px-2 py-0.5 rounded-md inline-block ${
+                          isCyanRise ? 'font-black scale-[1.2]' : ''
+                        }`}
                         style={{
-                          color: l.active,
-                          background: l.pill ? l.bg : 'transparent',
-                          textShadow: l.pill ? 'none' : `0 0 12px ${l.glow}`,
+                          color: isCyanRise ? '#00d4ff' : l.active,
+                          background: isCyanRise
+                            ? 'transparent'
+                            : l.pill
+                              ? l.bg
+                              : 'transparent',
+                          textShadow: isCyanRise
+                            ? '0 0 18px rgba(0,212,255,0.88), 0 2px 6px rgba(0,0,0,0.95)'
+                            : l.pill
+                              ? 'none'
+                              : `0 0 12px ${l.glow}`,
                         }}
                       >
                         video
                       </span>
-                      <span className="block mt-0.5" style={{ color: nonPillText }}>
+                      <span
+                        className="block mt-0.5"
+                        style={{ color: isCyanRise ? '#ffffff' : nonPillText }}
+                      >
                         එකට
                       </span>
                     </div>

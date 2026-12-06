@@ -17,6 +17,7 @@ import { buildProviderRequestHeaders, getProviderMeta } from '../utils/aiProvide
 import { safeParseJsonResponse } from '../utils/api';
 import { computeRmsLevel, downsampleTo16kPCM, int16ToBase64 } from '../utils/audioResample';
 import { segmentsToCaptionLines } from '../utils/captions';
+import { detectCyanRiseEmphasis } from '../utils/cyanRiseEngine';
 import { buildSubtitleFile, formatTime, transliterateSinglish } from '../utils/sinhala';
 import { OptimizedImage } from './OptimizedImage';
 import type {
@@ -497,7 +498,7 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
       onToast('Record or upload Sinhala speech first', 'error');
       return;
     }
-    const lines = segmentsToCaptionLines(segments, 4);
+    const lines = detectCyanRiseEmphasis(segmentsToCaptionLines(segments, 4), 'balanced');
     onSendToEditor(lines, `Live Sinhala · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
   };
 

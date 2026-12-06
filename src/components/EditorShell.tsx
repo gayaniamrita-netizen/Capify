@@ -37,7 +37,12 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { CAPTION_LOOKS, DEFAULT_STYLE, SAMPLE_LINES } from '../constants/looks';
+import {
+  CAPTION_LOOKS,
+  DEFAULT_STYLE,
+  SAMPLE_LINES,
+  applyLookToProjectStyle,
+} from '../constants/looks';
 import {
   computeProjectDuration,
   findActiveLineAndWord,
@@ -45,6 +50,12 @@ import {
   nudgeWordTiming,
   splitLineAtWord,
 } from '../utils/captions';
+import { extractMonoPcmFromUrl } from '../utils/audioResample';
+import {
+  analyzeAudioPcmForWords,
+  detectCyanRiseEmphasis,
+  type CyanRiseSensitivity,
+} from '../utils/cyanRiseEngine';
 import {
   applyScopedStylePatch,
   generateAutoEditEffects,
@@ -174,6 +185,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   const [showExport, setShowExport] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [translatingLayer, setTranslatingLayer] = useState(false);
+  const [analyzingVoice, setAnalyzingVoice] = useState(false);
 
   const [history, setHistory] = useState<CaptionLine[][]>([project.lines]);
   const [historyIdx, setHistoryIdx] = useState(0);
@@ -419,25 +431,81 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     seekTo(all[target].start + 0.01);
   };
 
+  const runVoiceEmphasisAnalysis = async (
+    sensitivityOverride?: CyanRiseSensitivity,
+    notifyUser = true
+  ) => {
+    const activeProj = projectRef.current;
+    const sens = sensitivityOverride ?? activeProj.style.cyanRiseSensitivity ?? 'balanced';
+    setAnalyzingVoice(true);
+    try {
+      let baseLines = activeProj.lines;
+      if (videoUrl) {
+        const pcm = await extractMonoPcmFromUrl(videoUrl);
+        if (pcm) {
+          baseLines = analyzeAudioPcmForWords(pcm.samples, pcm.sampleRate, baseLines);
+        }
+      }
+      const nextLines = detectCyanRiseEmphasis(baseLines, sens);
+      const latestProj = projectRef.current;
+      if (latestProj.id !== activeProj.id) return;
+      const updatedLayers = [...(latestProj.layers || [])];
+      if (updatedLayers[0]) {
+        updatedLayers[0] = { ...updatedLayers[0], lines: nextLines };
+      }
+      onUpdateProject({
+        ...latestProj,
+        style: {
+          ...DEFAULT_STYLE,
+          ...latestProj.style,
+          cyanRiseSensitivity: sens,
+        },
+        lines: nextLines,
+        layers: updatedLayers,
+      });
+      if (notifyUser) {
+        const count = nextLines.reduce(
+          (acc, l) => acc + l.words.filter((w) => w.emphasized ?? w.isBigWord).length,
+          0
+        );
+        onToast(`Cyan Rise emphasized ${count} spoken key words`);
+      }
+    } finally {
+      setAnalyzingVoice(false);
+    }
+  };
+
   const applyLook = (lookId: string, toast = false) => {
     const allLooks = [...(project.savedCustomLooks || []), ...CAPTION_LOOKS];
     const l = allLooks.find((x) => x.id === lookId);
     if (!l) return;
-    onUpdateProject({
-      ...project,
-      lookId: l.id,
-      style: {
-        ...DEFAULT_STYLE,
-        ...project.style,
-        textColor: l.text,
-        activeColor: l.active,
-        bgColor: l.bg,
-        bgEnabled: l.pill,
-        highlightMode: l.pill ? 'fill' : l.anim === 'glow' ? 'glow' : 'colour',
-        glowEnabled: true,
-        strokeWidth: l.stroke === 'none' ? 0 : 4,
-      },
-    });
+    const nextStyle = applyLookToProjectStyle(l, project.style);
+    if (l.id === 'cyan-rise') {
+      const immediateLines = detectCyanRiseEmphasis(
+        project.lines,
+        nextStyle.cyanRiseSensitivity ?? 'balanced'
+      );
+      const updatedLayers = [...(project.layers || [])];
+      if (updatedLayers[0]) {
+        updatedLayers[0] = { ...updatedLayers[0], lines: immediateLines };
+      }
+      onUpdateProject({
+        ...project,
+        lookId: l.id,
+        style: nextStyle,
+        lines: immediateLines,
+        layers: updatedLayers,
+      });
+      if (videoUrl) {
+        void runVoiceEmphasisAnalysis(nextStyle.cyanRiseSensitivity, false);
+      }
+    } else {
+      onUpdateProject({
+        ...project,
+        lookId: l.id,
+        style: nextStyle,
+      });
+    }
     if (toast) onToast(`Applied "${l.name}"`);
   };
 
@@ -825,6 +893,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({
           onChangeScope={setApplyScope}
           onPatchStyle={patchScopedStyle}
           onSavePreset={handleSaveCustomPreset}
+          onAnalyzeVoiceEmphasis={(sens) => void runVoiceEmphasisAnalysis(sens, true)}
+          analyzingVoice={analyzingVoice}
         />
       );
     }
@@ -838,6 +908,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({
           onChangeScope={setApplyScope}
           onPatchStyle={patchScopedStyle}
           onSavePreset={handleSaveCustomPreset}
+          onAnalyzeVoiceEmphasis={(sens) => void runVoiceEmphasisAnalysis(sens, true)}
+          analyzingVoice={analyzingVoice}
         />
       );
     }
@@ -1647,15 +1719,21 @@ export const EditorShell: React.FC<EditorShellProps> = ({
               if (l.id !== popoverState.lineId) return l;
               return {
                 ...l,
-                words: l.words.map((w, idx) =>
-                  idx === popoverState.wordIdx
-                    ? { ...w, isBigWord: !w.isBigWord }
-                    : w
-                ),
+                words: l.words.map((w, idx) => {
+                  if (idx !== popoverState.wordIdx) return w;
+                  const nextOn = !(w.emphasized ?? w.isBigWord);
+                  return {
+                    ...w,
+                    isBigWord: nextOn,
+                    emphasized: nextOn,
+                    emphasisSource: 'manual' as const,
+                    emphasisReason: nextOn ? 'manual' : undefined,
+                  };
+                }),
               };
             });
             commitLines(next);
-            onToast('Updated Big word emphasis');
+            onToast('Updated word emphasis');
           }}
           onClose={() => setPopoverState(null)}
         />
