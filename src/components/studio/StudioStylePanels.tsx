@@ -19,6 +19,7 @@ import { CAPTION_LOOKS, DEFAULT_STYLE } from '../../constants/looks';
 import {
   LATIN_FONT_OPTIONS,
   SINHALA_FONT_OPTIONS,
+  mapWeightNumberToOption,
 } from '../../utils/captionStyleSchema';
 import {
   isCyanRiseStyleActive,
@@ -542,12 +543,21 @@ export const StudioTextPanel: React.FC<ScopedPanelProps> = ({
                 { id: 'heavy', label: 'Heavy' },
               ] as { id: FontWeightOption; label: string }[]
             ).map((wOpt) => {
-              const active = (style.fontWeight || 'bold') === wOpt.id;
+              const effectiveWeight =
+                typeof style.numericFontWeight === 'number'
+                  ? mapWeightNumberToOption(style.numericFontWeight)
+                  : style.fontWeight || 'bold';
+              const active = effectiveWeight === wOpt.id;
               return (
                 <button
                   key={wOpt.id}
                   type="button"
-                  onClick={() => onPatchStyle({ fontWeight: wOpt.id })}
+                  onClick={() =>
+                    onPatchStyle({
+                      fontWeight: wOpt.id,
+                      numericFontWeight: undefined,
+                    })
+                  }
                   className={`py-2 rounded-xl text-xs font-semibold border transition ${
                     active
                       ? 'bg-[#f4f1df] text-black border-[#f4f1df]'
@@ -635,13 +645,17 @@ export const StudioColorPanel: React.FC<ScopedPanelProps> = ({
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
             {BIG_WORD_SWATCHES.map((hex) => {
-              const selected = (style.bigWordColor || '').toLowerCase() === hex;
+              const selected =
+                (style.bigWordColorMode || 'colour') === 'colour' &&
+                (style.bigWordColor || '').toLowerCase() === hex;
               return (
                 <button
                   key={hex}
                   type="button"
                   aria-label={`Set big word color ${hex}`}
-                  onClick={() => onPatchStyle({ bigWordColor: hex })}
+                  onClick={() =>
+                    onPatchStyle({ bigWordColor: hex, bigWordColorMode: 'colour' })
+                  }
                   className={`w-6 h-6 rounded-full transition ${
                     selected
                       ? 'ring-2 ring-white ring-offset-2 ring-offset-[#14151a]'
@@ -662,8 +676,17 @@ export const StudioColorPanel: React.FC<ScopedPanelProps> = ({
               <input
                 type="color"
                 aria-label="Custom big word colour"
-                value={style.bigWordColor || '#99f6e4'}
-                onChange={(e) => onPatchStyle({ bigWordColor: e.target.value })}
+                value={
+                  (style.bigWordColor || '').startsWith('#')
+                    ? style.bigWordColor
+                    : '#99f6e4'
+                }
+                onChange={(e) =>
+                  onPatchStyle({
+                    bigWordColor: e.target.value,
+                    bigWordColorMode: 'colour',
+                  })
+                }
                 className="opacity-0 w-full h-full cursor-pointer"
               />
             </label>
@@ -717,6 +740,31 @@ export const StudioColorPanel: React.FC<ScopedPanelProps> = ({
                 style={{ backgroundColor: hex }}
               />
             ))}
+            <label
+              title="Custom text colour"
+              className="w-6 h-6 rounded-full border border-white/30 cursor-pointer overflow-hidden"
+              style={{
+                background:
+                  'conic-gradient(#f43f5e, #f59e0b, #c8f53b, #22d3ee, #8b5cf6, #f43f5e)',
+              }}
+            >
+              <input
+                type="color"
+                aria-label="Custom text colour"
+                value={
+                  (style.textColor || '').startsWith('#')
+                    ? style.textColor
+                    : '#ffffff'
+                }
+                onChange={(e) =>
+                  onPatchStyle({
+                    textColor: e.target.value,
+                    textColorMode: 'solid',
+                  })
+                }
+                className="opacity-0 w-full h-full cursor-pointer"
+              />
+            </label>
           </div>
 
           {/* Gradient Top / Bottom stops + Metal finish */}
@@ -862,7 +910,18 @@ export const StudioHighlightPanel: React.FC<ScopedPanelProps> = ({
               type="checkbox"
               aria-label="Toggle word box pill"
               checked={style.bgEnabled}
-              onChange={(e) => onPatchStyle({ bgEnabled: e.target.checked })}
+              onChange={(e) => {
+                const enabled = e.target.checked;
+                const needsVisibleBg =
+                  enabled &&
+                  (!style.bgColor ||
+                    style.bgColor === 'rgba(0,0,0,0)' ||
+                    style.bgColor === 'transparent');
+                onPatchStyle({
+                  bgEnabled: enabled,
+                  ...(needsVisibleBg ? { bgColor: '#7c3aed' } : {}),
+                });
+              }}
               className="accent-[#c8f53b] w-4 h-4"
             />
           </div>
@@ -986,13 +1045,18 @@ export const StudioOutlineShadowPanel: React.FC<ScopedPanelProps> = ({
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {shadowSwatches.map((hex) => (
               <button
                 key={hex}
                 type="button"
                 aria-label={`Set shadow color ${hex}`}
-                onClick={() => onPatchStyle({ shadowColor: hex })}
+                onClick={() =>
+                  onPatchStyle({
+                    shadowColor: hex,
+                    ...(style.shadowMode === 'glow' ? { glowColor: hex } : {}),
+                  })
+                }
                 className={`w-6 h-6 rounded-full ${
                   (style.shadowColor || '#000000') === hex
                     ? 'ring-2 ring-white ring-offset-2 ring-offset-[#14151a]'
@@ -1001,6 +1065,33 @@ export const StudioOutlineShadowPanel: React.FC<ScopedPanelProps> = ({
                 style={{ backgroundColor: hex }}
               />
             ))}
+            <label
+              title="Custom shadow colour"
+              className="w-6 h-6 rounded-full border border-white/25 cursor-pointer overflow-hidden"
+              style={{
+                background:
+                  'conic-gradient(#f43f5e, #f59e0b, #c8f53b, #22d3ee, #8b5cf6, #f43f5e)',
+              }}
+            >
+              <input
+                type="color"
+                aria-label="Custom shadow colour"
+                value={
+                  (style.shadowColor || '').startsWith('#')
+                    ? style.shadowColor
+                    : '#000000'
+                }
+                onChange={(e) =>
+                  onPatchStyle({
+                    shadowColor: e.target.value,
+                    ...(style.shadowMode === 'glow'
+                      ? { glowColor: e.target.value }
+                      : {}),
+                  })
+                }
+                className="opacity-0 w-full h-full cursor-pointer"
+              />
+            </label>
           </div>
 
           <div>
@@ -1037,7 +1128,10 @@ export const StudioOutlineShadowPanel: React.FC<ScopedPanelProps> = ({
               max={100}
               value={style.shadowSoftness ?? 100}
               onChange={(e) =>
-                onPatchStyle({ shadowSoftness: parseInt(e.target.value, 10) })
+                onPatchStyle({
+                  shadowSoftness: parseInt(e.target.value, 10),
+                  shadowBlur: undefined,
+                })
               }
               className="w-full"
             />
@@ -1260,7 +1354,9 @@ export const StudioMotionPanel: React.FC<ScopedPanelProps> = ({
                 <button
                   key={opt.id}
                   type="button"
-                  onClick={() => onPatchStyle({ wordsAppear: opt.id })}
+                  onClick={() =>
+                    onPatchStyle({ wordsAppear: opt.id, exactWordsPerLine: 'auto' })
+                  }
                   className={`py-2 px-2 rounded-xl text-xs font-semibold border transition ${
                     active
                       ? 'bg-[#c8f53b]/15 border-[#c8f53b] text-white'

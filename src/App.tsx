@@ -350,6 +350,8 @@ function CapifyAppContent() {
           style: nextStyle,
           lines: nextLines,
           layers: nextLayers,
+          lineOverrides: {},
+          wordOverrides: {},
           savedCustomLooks: savedCustom.length ? savedCustom : sample.savedCustomLooks,
         };
         handleUpdateProject(sample);

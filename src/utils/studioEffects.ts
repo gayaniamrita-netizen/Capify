@@ -149,9 +149,30 @@ export function applyScopedStylePatch(
   }
 ): Project {
   if (scope === 'all') {
+    const patchKeys = Object.keys(patch) as (keyof ProjectStyle)[];
+    const stripPatchedKeys = <T extends Record<string, Partial<ProjectStyle>> | undefined>(
+      overrides: T
+    ): Record<string, Partial<ProjectStyle>> | undefined => {
+      if (!overrides) return overrides;
+      const next: Record<string, Partial<ProjectStyle>> = {};
+      for (const [id, ov] of Object.entries(overrides)) {
+        if (!ov) continue;
+        const copy: Partial<ProjectStyle> = { ...ov };
+        for (const k of patchKeys) {
+          delete copy[k];
+        }
+        if (Object.keys(copy).length > 0) {
+          next[id] = copy;
+        }
+      }
+      return next;
+    };
+
     return {
       ...project,
       style: { ...DEFAULT_STYLE, ...project.style, ...patch },
+      lineOverrides: stripPatchedKeys(project.lineOverrides),
+      wordOverrides: stripPatchedKeys(project.wordOverrides),
     };
   }
 
@@ -511,6 +532,7 @@ export function chunkLineWordsForMotion(
 ): CaptionWord[] {
   if (!words.length) return words;
   const hasExplicitChunk =
+    mode === 'whole' &&
     typeof exactWordsPerChunk === 'number' &&
     exactWordsPerChunk >= 1 &&
     exactWordsPerChunk <= 8;
@@ -552,8 +574,9 @@ export function resolveBigWordIndex(
   const explicitIdx = line.words.findIndex((w) => w.isBigWord);
   if (explicitIdx >= 0) return explicitIdx;
 
+  if (line.words.length < 3) return -1;
   if (frequency === 'few' && lineIdx % 3 !== 1) return -1;
-  if (frequency === 'some' && lineIdx % 2 !== 0) return -1;
+  if (frequency === 'some' && lineIdx % 2 !== 1) return -1;
 
   // Pick longest meaningful word in line
   let bestIdx = 0;

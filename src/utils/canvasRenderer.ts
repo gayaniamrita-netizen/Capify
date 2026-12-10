@@ -221,14 +221,35 @@ export function drawCaptionLineOnCanvas(
   const lineElapsed = Math.max(0, time - lineStart);
   const comesIn = mergedStyle.comesIn || 'fade';
 
+  const isTypeMode = !isCyanRise && comesIn === 'type';
+  let typeActiveIdxInFull = visibleWords[visibleWords.length - 1]
+    ? words.indexOf(visibleWords[visibleWords.length - 1])
+    : -1;
+  if (isTypeMode) {
+    const resolvedIdx = resolveActiveWordIndexInLine(words, time);
+    if (resolvedIdx >= 0) {
+      typeActiveIdxInFull = resolvedIdx;
+    } else if (time < (words[0]?.start ?? 0)) {
+      typeActiveIdxInFull = 0;
+    } else {
+      const startedCount = words.filter((w) => time >= w.start).length;
+      typeActiveIdxInFull = Math.max(0, startedCount - 1);
+    }
+  }
+
   let lineAlphaMul = 1;
   let lineOffsetY = 0;
   let lineScaleMul = 1;
+  let lineBlurPx = 0;
   if (isCyanRise) {
     // Keep Cyan Rise normal line delivery calm & crisp without distracting whole-line bounce/slide
     lineAlphaMul = Math.min(1, 0.86 + (lineElapsed / 0.08) * 0.14);
   } else if (comesIn === 'fade') {
     lineAlphaMul = Math.min(1, 0.72 + (lineElapsed / 0.12) * 0.28);
+  } else if (comesIn === 'blur') {
+    const p = Math.min(1, lineElapsed / 0.24);
+    lineBlurPx = (1 - p) * 7 * resScale;
+    lineAlphaMul = Math.max(0.55, 0.55 + 0.45 * p);
   } else if (comesIn === 'rise' || comesIn === 'slide-up') {
     const p = Math.min(1, lineElapsed / 0.16);
     lineOffsetY = (1 - p) * (comesIn === 'slide-up' ? 22 : 12);
@@ -244,7 +265,10 @@ export function drawCaptionLineOnCanvas(
     const p = Math.min(1, lineElapsed / 0.2);
     lineScaleMul = p < 0.6 ? 0.85 + 0.25 * (p / 0.6) : 1.1 - 0.1 * ((p - 0.6) / 0.4);
   }
-  ctx.globalAlpha = opacityFrac * Math.max(0.75, lineAlphaMul);
+  ctx.globalAlpha = opacityFrac * Math.max(0.55, lineAlphaMul);
+  if (lineBlurPx > 0.2 && 'filter' in ctx) {
+    ctx.filter = `blur(${lineBlurPx.toFixed(1)}px)`;
+  }
 
   const sizeMultiplier = (mergedStyle.fontSizePercent ?? 100) / 100;
   const baseFontSize = Math.round(
@@ -359,6 +383,27 @@ export function drawCaptionLineOnCanvas(
     ctx.translate(-centerX, -baseY);
   }
 
+  const drawTextPill = (
+    boxW: number,
+    fSize: number,
+    padX: number,
+    padY: number,
+    radius: number,
+    bgColor: string,
+    bgAlpha: number
+  ) => {
+    ctx.fillStyle = hexToRgba(bgColor, bgAlpha);
+    ctx.beginPath();
+    ctx.roundRect(
+      -boxW / 2 - padX,
+      -fSize / 2 - padY,
+      boxW + padX * 2,
+      fSize + padY * 2,
+      radius
+    );
+    ctx.fill();
+  };
+
   rows.forEach((row, rIdx) => {
     const rowWidth = row.reduce(
       (acc, item, i) => acc + item.width + (i > 0 ? spacing : 0),
@@ -371,10 +416,27 @@ export function drawCaptionLineOnCanvas(
 
     row.forEach((item) => {
       const { word: wd, width: ww, fontSize: fSize, isBig, cyanTargetScale, wordStyle } = item;
-      const wordText = applyTextCasing(
+      const fullWordText = applyTextCasing(
         normalizeSinhalaText(wd.text),
         wordStyle.textCase
       );
+
+      if (isTypeMode && item.idxInFull > typeActiveIdxInFull) {
+        x += ww + spacing;
+        return;
+      }
+
+      let wordText = fullWordText;
+      if (isTypeMode && item.idxInFull === typeActiveIdxInFull && wd.end > wd.start) {
+        const typeProg = Math.max(0.2, Math.min(1, (time - wd.start) / (wd.end - wd.start)));
+        const SegmenterCtor = (Intl as unknown as { Segmenter?: new (loc?: string, opts?: { granularity: 'grapheme' }) => { segment: (s: string) => Iterable<{ segment: string }> } }).Segmenter;
+        const clusters = SegmenterCtor
+          ? Array.from(new SegmenterCtor(undefined, { granularity: 'grapheme' }).segment(fullWordText), (s) => s.segment)
+          : Array.from(fullWordText);
+        const keepCount = Math.max(1, Math.ceil(clusters.length * typeProg));
+        wordText = clusters.slice(0, keepCount).join('');
+      }
+
       const safeLetterSpacing = SINHALA_CHAR_RE.test(wordText)
         ? '0px'
         : `${(wordStyle.letterSpacing ?? 0) * resScale}px`;
@@ -392,19 +454,31 @@ export function drawCaptionLineOnCanvas(
         ctx.scale(transformScale, transformScale);
         ctx.globalAlpha = opacityFrac * Math.max(0.75, lineAlphaMul) * cyanState.textAlpha;
 
-        // 1. Dark crisp outline (scaled for preview vs 1080p/4K export parity)
-        const strokeW = Math.max(1.5, wordStyle.strokeWidth ?? 4);
-        ctx.shadowColor = 'rgba(0,0,0,0.88)';
-        ctx.shadowBlur = 4 * resScale;
-        ctx.shadowOffsetX = 0;
-        ctx.shadowOffsetY = 2.5 * resScale;
-        ctx.lineWidth = strokeW * 1.9 * resScale;
-        ctx.strokeStyle = wordStyle.outlineColor || '#000000';
-        ctx.lineJoin = 'round';
-        ctx.strokeText(wordText, -ww / 2, 0);
+        if (wordStyle.bgEnabled) {
+          drawTextPill(
+            ww,
+            fSize,
+            (wordStyle.bgPaddingX ?? 10) * resScale,
+            (wordStyle.bgPaddingY ?? 6) * resScale,
+            (wordStyle.bgRadius ?? 10) * resScale,
+            wordStyle.bgColor || '#7c3aed',
+            (wordStyle.bgOpacity ?? 100) / 100
+          );
+        }
 
-        // 2. Normal words: pure white, subtle dark drop shadow, completely stable.
-        //    Emphasized words: smooth electric cyan gradient + layered electric cyan outer glow.
+        const useShadow = (wordStyle.shadowMode ?? 'drop') !== 'none';
+        const strokeW = wordStyle.strokeWidth ?? 4;
+        if (strokeW > 0) {
+          ctx.shadowColor = useShadow ? 'rgba(0,0,0,0.88)' : 'transparent';
+          ctx.shadowBlur = useShadow ? 4 * resScale : 0;
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = useShadow ? 2.5 * resScale : 0;
+          ctx.lineWidth = strokeW * 1.9 * resScale;
+          ctx.strokeStyle = wordStyle.outlineColor || '#000000';
+          ctx.lineJoin = 'round';
+          ctx.strokeText(wordText, -ww / 2, 0);
+        }
+
         if (cyanState.isEmphasized && cyanState.hasActivated && cyanState.colorMix > 0.02) {
           const cyanTop = lerpHexColor('#ffffff', '#80f4ff', cyanState.colorMix);
           const cyanMid = lerpHexColor('#ffffff', wordStyle.activeColor || '#00d4ff', cyanState.colorMix);
@@ -415,7 +489,6 @@ export function drawCaptionLineOnCanvas(
           cyanGrad.addColorStop(0.5, cyanMid);
           cyanGrad.addColorStop(1, cyanBot);
 
-          // Layered electric cyan outer halo + crisp foreground pass
           ctx.shadowColor = `rgba(0, 212, 255, ${cyanState.glowAlpha.toFixed(3)})`;
           ctx.shadowBlur = 22 * resScale;
           ctx.shadowOffsetX = 0;
@@ -427,14 +500,30 @@ export function drawCaptionLineOnCanvas(
           ctx.shadowBlur = 9 * resScale;
           ctx.fillText(wordText, -ww / 2, 0);
         } else {
-          ctx.shadowColor = hexToRgba(
-            wordStyle.shadowColor || '#000000',
-            (wordStyle.shadowOpacity ?? 92) / 100
+          if (useShadow) {
+            ctx.shadowColor = hexToRgba(
+              wordStyle.shadowColor || '#000000',
+              (wordStyle.shadowOpacity ?? 92) / 100
+            );
+            ctx.shadowBlur = 6 * resScale;
+            ctx.shadowOffsetX = 0;
+            ctx.shadowOffsetY = 3 * resScale;
+          } else {
+            ctx.shadowColor = 'transparent';
+            ctx.shadowBlur = 0;
+            ctx.shadowOffsetX = 0;
+            ctx.shadowOffsetY = 0;
+          }
+          ctx.fillStyle = buildFillPaint(
+            ctx,
+            0,
+            0,
+            fSize,
+            wordStyle.textColorMode || 'solid',
+            wordStyle.textColor || '#ffffff',
+            wordStyle.textGradientTop || '#fff7d6',
+            wordStyle.textGradientBottom || '#a1a1aa'
           );
-          ctx.shadowBlur = 6 * resScale;
-          ctx.shadowOffsetX = 0;
-          ctx.shadowOffsetY = 3 * resScale;
-          ctx.fillStyle = wordStyle.textColor || '#ffffff';
           ctx.fillText(wordText, -ww / 2, 0);
         }
 
@@ -460,7 +549,7 @@ export function drawCaptionLineOnCanvas(
       const targetActiveScale = wordStyle.activeWordScale ?? (
         style.anim === 'slam' ? 1.12 : style.anim === 'pop' || comesIn === 'pop' ? 1.07 : 1
       );
-      const scale =
+      let scaleX =
         animStyle === 'none'
           ? 1
           : isActive
@@ -470,6 +559,45 @@ export function drawCaptionLineOnCanvas(
                 ? Math.max(1, targetActiveScale * 0.98)
                 : targetActiveScale
             : 1;
+      let scaleY = scaleX;
+      let bigRotRad = 0;
+      let bigAlphaMul = 1;
+      let bigWipeFrac = 1;
+      let showMarkerSwipe = false;
+
+      if (isBig) {
+        const bigMode = wordStyle.bigWordComesIn || 'from-line';
+        const bigClock = time >= wd.start ? time - wd.start : lineElapsed;
+        const bigP = Math.max(0, Math.min(1, bigClock / 0.24));
+        if (bigMode === 'rise') {
+          wordOffsetY += (1 - bigP) * 16 * resScale;
+          scaleX *= 0.9 + 0.1 * bigP;
+          scaleY = scaleX;
+        } else if (bigMode === 'fade') {
+          bigAlphaMul = 0.25 + 0.75 * bigP;
+        } else if (bigMode === 'tilt-up') {
+          bigRotRad = ((1 - bigP) * -8 * Math.PI) / 180;
+          wordOffsetY += (1 - bigP) * 10 * resScale;
+        } else if (bigMode === 'open') {
+          scaleX *= 0.35 + 0.65 * bigP;
+        } else if (bigMode === 'settle') {
+          const settleMul =
+            bigP < 0.6
+              ? 1.24 - 0.1 * (bigP / 0.6)
+              : 1.14 - 0.14 * ((bigP - 0.6) / 0.4);
+          scaleX *= settleMul;
+          scaleY = scaleX;
+        } else if (bigMode === 'wipe') {
+          bigWipeFrac = Math.max(0.18, bigP);
+        } else if (bigMode === 'marker') {
+          bigRotRad = (-3.2 * Math.PI) / 180;
+          showMarkerSwipe = true;
+        } else if (bigMode === 'from-line') {
+          const fromScale = 0.84 + 0.16 * bigP;
+          scaleX *= fromScale;
+          scaleY = scaleX;
+        }
+      }
 
       ctx.save();
       if ('letterSpacing' in ctxAny) {
@@ -477,7 +605,25 @@ export function drawCaptionLineOnCanvas(
       }
       ctx.font = resolveWordFont(wordText, wordStyle, fSize);
       ctx.translate(x + ww / 2, y + wordOffsetY);
-      ctx.scale(scale, scale);
+      if (bigRotRad !== 0) {
+        ctx.rotate(bigRotRad);
+      }
+      ctx.scale(scaleX, scaleY);
+      if (bigAlphaMul < 1) {
+        ctx.globalAlpha *= bigAlphaMul;
+      }
+      if (bigWipeFrac < 1) {
+        ctx.beginPath();
+        ctx.rect(-ww / 2 - 6 * resScale, -fSize, (ww + 12 * resScale) * bigWipeFrac, fSize * 2);
+        ctx.clip();
+      }
+
+      if (showMarkerSwipe) {
+        ctx.fillStyle = hexToRgba(wordStyle.bigWordColor || wordStyle.activeColor || '#c8f53b', 0.28);
+        ctx.beginPath();
+        ctx.roundRect(-ww / 2 - 4 * resScale, 2 * resScale, ww + 8 * resScale, fSize * 0.48, 4 * resScale);
+        ctx.fill();
+      }
 
       const hlMode = wordStyle.highlightMode || 'fill';
       const showPill =
@@ -485,32 +631,25 @@ export function drawCaptionLineOnCanvas(
         (hlMode === 'fill' && isActive && wordStyle.bgEnabled);
 
       if (showPill) {
-        const padX = (wordStyle.bgPaddingX ?? 10) * resScale;
-        const padY = (wordStyle.bgPaddingY ?? 6) * resScale;
-        const pillOpacity = (wordStyle.bgOpacity ?? 100) / 100;
-        ctx.fillStyle = hexToRgba(wordStyle.bgColor || '#7c3aed', pillOpacity);
-        ctx.beginPath();
-        ctx.roundRect(
-          -ww / 2 - padX,
-          -fSize / 2 - padY,
-          ww + padX * 2,
-          fSize + padY * 2,
-          (wordStyle.bgRadius ?? 10) * resScale
+        drawTextPill(
+          ww,
+          fSize,
+          (wordStyle.bgPaddingX ?? 10) * resScale,
+          (wordStyle.bgPaddingY ?? 6) * resScale,
+          (wordStyle.bgRadius ?? 10) * resScale,
+          wordStyle.bgColor || '#7c3aed',
+          (wordStyle.bgOpacity ?? 100) / 100
         );
-        ctx.fill();
       } else if (isActive && hlMode === 'fill' && !wordStyle.bgEnabled) {
-        const padX = (wordStyle.bgPaddingX ?? 8) * resScale;
-        const padY = (wordStyle.bgPaddingY ?? 4) * resScale;
-        ctx.fillStyle = hexToRgba(wordStyle.activeColor || '#c8f53b', 0.24);
-        ctx.beginPath();
-        ctx.roundRect(
-          -ww / 2 - padX,
-          -fSize / 2 - padY,
-          ww + padX * 2,
-          fSize + padY * 2,
-          (wordStyle.bgRadius ?? 8) * resScale
+        drawTextPill(
+          ww,
+          fSize,
+          (wordStyle.bgPaddingX ?? 8) * resScale,
+          (wordStyle.bgPaddingY ?? 4) * resScale,
+          (wordStyle.bgRadius ?? 8) * resScale,
+          wordStyle.activeColor || '#c8f53b',
+          0.24
         );
-        ctx.fill();
       }
 
       // Shadow & glow setup (scaled cleanly with canvas resolution)
@@ -521,9 +660,35 @@ export function drawCaptionLineOnCanvas(
           ? wordStyle.shadowBlur * resScale
           : ((wordStyle.shadowSoftness ?? 100) / 100) * 18 * resScale;
 
-      if ((isActive || isBig) && wordStyle.glowEnabled && (hlMode === 'glow' || shadowMode === 'glow' || wordStyle.glowColor)) {
-        const gCol = wordStyle.glowColor || wordStyle.activeColor || '#c8f53b';
-        ctx.shadowColor = hexToRgba(gCol, 0.85);
+      if (shadowMode === '3d') {
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        const depthCol = hexToRgba(wordStyle.shadowColor || '#000000', Math.max(0.45, shadowAlpha));
+        [5, 3].forEach((step) => {
+          const dx = step * 0.85 * resScale;
+          const dy = step * 1.15 * resScale;
+          if ((wordStyle.strokeWidth ?? 0) > 0) {
+            ctx.lineWidth = wordStyle.strokeWidth * 1.9 * resScale;
+            ctx.strokeStyle = depthCol;
+            ctx.lineJoin = 'round';
+            ctx.strokeText(wordText, -ww / 2 + dx, dy);
+          }
+          ctx.fillStyle = depthCol;
+          ctx.fillText(wordText, -ww / 2 + dx, dy);
+        });
+      }
+
+      if (
+        (isActive || isBig) &&
+        wordStyle.glowEnabled &&
+        shadowMode !== 'none' &&
+        (hlMode === 'glow' || shadowMode === 'glow' || wordStyle.glowColor)
+      ) {
+        const gCol =
+          shadowMode === 'glow'
+            ? wordStyle.shadowColor || wordStyle.glowColor || wordStyle.activeColor || '#c8f53b'
+            : wordStyle.glowColor || wordStyle.activeColor || '#c8f53b';
+        ctx.shadowColor = hexToRgba(gCol, Math.max(0.35, shadowAlpha));
         ctx.shadowBlur = Math.max(10 * resScale, shadowBlurPx * 1.2);
         ctx.shadowOffsetX = 0;
         ctx.shadowOffsetY = 0;
@@ -537,19 +702,21 @@ export function drawCaptionLineOnCanvas(
         ctx.shadowOffsetY = (wordStyle.shadowOffsetY ?? 3) * resScale;
       } else if (shadowMode === 'glow') {
         ctx.shadowColor = hexToRgba(
-          wordStyle.glowColor || wordStyle.shadowColor || wordStyle.activeColor || '#c8f53b',
+          wordStyle.shadowColor || wordStyle.glowColor || wordStyle.activeColor || '#c8f53b',
           shadowAlpha
         );
         ctx.shadowBlur = Math.max(8 * resScale, shadowBlurPx);
         ctx.shadowOffsetX = 0;
         ctx.shadowOffsetY = 0;
-      } else if (shadowMode === '3d') {
-        ctx.fillStyle = hexToRgba(wordStyle.shadowColor || '#000000', shadowAlpha);
-        ctx.fillText(wordText, -ww / 2 + 3 * resScale, 4 * resScale);
+      } else {
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 0;
       }
 
-      // Outline stroke
-      if ((wordStyle.strokeWidth ?? 0) > 0 && !showPill) {
+      // Outline stroke (honor even when pill background is enabled)
+      if ((wordStyle.strokeWidth ?? 0) > 0) {
         ctx.lineWidth = wordStyle.strokeWidth * 1.9 * resScale;
         ctx.strokeStyle = wordStyle.outlineColor || '#000000';
         ctx.lineJoin = 'round';
@@ -618,6 +785,9 @@ export function drawCaptionLineOnCanvas(
     });
   });
 
+  if ('filter' in ctx) {
+    ctx.filter = 'none';
+  }
   if ('letterSpacing' in ctxAny) {
     ctxAny.letterSpacing = '0px';
   }

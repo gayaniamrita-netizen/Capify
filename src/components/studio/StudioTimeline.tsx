@@ -663,10 +663,21 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                     key={l.id}
                     type="button"
                     onPointerDown={(ev) => ev.stopPropagation()}
-                    onClick={() => {
+                    onClick={(ev) => {
                       onSelectLine(l.id);
                       if (cursorTool === 'cut') {
-                        onSplitLineAtTime(l.id, currentTime);
+                        const container = tracksAreaRef.current;
+                        const clickTime =
+                          container && ev.clientX > 0
+                            ? computeTimelineSeekSeconds(
+                                ev.clientX,
+                                container.getBoundingClientRect().left,
+                                pxPerSec,
+                                duration,
+                                0
+                              )
+                            : currentTime;
+                        onSplitLineAtTime(l.id, clickTime);
                       } else {
                         onSeekTo(s + 0.05);
                       }

@@ -286,7 +286,7 @@ export function applyLookToProjectStyle(
       activeColor: '#00d4ff',
       bigWordColor: '#00d4ff',
       bigWordColorMode: 'colour',
-      bgColor: 'rgba(0,0,0,0)',
+      bgColor: '#7c3aed',
       bgEnabled: false,
       highlightMode: 'colour',
       glowEnabled: true,
@@ -306,6 +306,9 @@ export function applyLookToProjectStyle(
     };
   }
 
+  const hasVisibleBg =
+    Boolean(look.bg) && look.bg !== 'rgba(0,0,0,0)' && look.bg !== 'transparent';
+
   return {
     ...DEFAULT_STYLE,
     ...currentStyle,
@@ -315,7 +318,7 @@ export function applyLookToProjectStyle(
     activeColor: look.active,
     bigWordColor: look.active,
     bigWordColorMode: 'colour',
-    bgColor: look.bg,
+    bgColor: look.pill && hasVisibleBg ? look.bg : '#7c3aed',
     bgEnabled: look.pill,
     highlightMode: look.pill ? 'fill' : look.anim === 'glow' ? 'glow' : 'colour',
     glowEnabled: true,

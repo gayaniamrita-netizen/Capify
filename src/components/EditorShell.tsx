@@ -395,8 +395,27 @@ export const EditorShell: React.FC<EditorShellProps> = ({
 
   useEffect(() => {
     redraw(currentTime);
+    if (typeof document !== 'undefined' && document.fonts?.load) {
+      const f1 = project.style.fontFamily || 'Noto Sans Sinhala';
+      const f2 = project.style.latinFontFamily || 'Montserrat';
+      void Promise.all([
+        document.fonts.load(`700 40px "${f1}"`, 'ආයුබෝවන් Hello').catch(() => []),
+        document.fonts.load(`800 40px "${f1}"`, 'ආයුබෝවන් Hello').catch(() => []),
+        document.fonts.load(`700 40px "${f2}"`, 'Hello World 0123').catch(() => []),
+      ]).then(() => {
+        redraw(timeRef.current);
+      });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, currentTime, videoUrl]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || !document.fonts?.addEventListener) return;
+    const onFontsLoaded = () => redraw(timeRef.current);
+    document.fonts.addEventListener('loadingdone', onFontsLoaded);
+    return () => document.fonts.removeEventListener('loadingdone', onFontsLoaded);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoUrl]);
 
   useEffect(() => {
     if (!playing) {
@@ -475,8 +494,13 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   const undo = () => {
     if (historyIdx > 0) {
       const nextIdx = historyIdx - 1;
+      const prevLines = history[nextIdx];
       setHistoryIdx(nextIdx);
-      onUpdateProject({ ...project, lines: history[nextIdx] });
+      const updatedLayers = [...(project.layers || [])];
+      if (updatedLayers[0]) {
+        updatedLayers[0] = { ...updatedLayers[0], lines: prevLines };
+      }
+      onUpdateProject({ ...project, lines: prevLines, layers: updatedLayers });
       onToast('Undid last change');
     }
   };
@@ -484,8 +508,13 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   const redo = () => {
     if (historyIdx < history.length - 1) {
       const nextIdx = historyIdx + 1;
+      const nextLines = history[nextIdx];
       setHistoryIdx(nextIdx);
-      onUpdateProject({ ...project, lines: history[nextIdx] });
+      const updatedLayers = [...(project.layers || [])];
+      if (updatedLayers[0]) {
+        updatedLayers[0] = { ...updatedLayers[0], lines: nextLines };
+      }
+      onUpdateProject({ ...project, lines: nextLines, layers: updatedLayers });
       onToast('Redid change');
     }
   };
@@ -610,6 +639,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         style: nextStyle,
         lines: immediateLines,
         layers: updatedLayers,
+        lineOverrides: {},
+        wordOverrides: {},
       });
       if (videoUrl) {
         void runVoiceEmphasisAnalysis(nextStyle.cyanRiseSensitivity, false);
@@ -619,6 +650,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         ...project,
         lookId: l.id,
         style: nextStyle,
+        lineOverrides: {},
+        wordOverrides: {},
       });
     }
     if (toast) onToast(`Applied "${l.name}"`);
@@ -631,29 +664,37 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     });
   };
 
-  const activeCaptionLineId =
-    findActiveLineAndWord(project.lines, currentTime).line?.id || selectedLineId;
+  const activeWordMatch = findActiveLineAndWord(project.lines, currentTime);
+  const activeCaptionLineId = activeWordMatch.line?.id || selectedLineId;
+
+  const effectiveWordKey =
+    selectedWordKey ||
+    (activeWordMatch.line && activeWordMatch.wordIndex >= 0
+      ? `${activeWordMatch.line.id}:${activeWordMatch.wordIndex}`
+      : selectedLineId
+        ? `${selectedLineId}:0`
+        : null);
 
   const patchScopedStyle = (patch: Partial<ProjectStyle>) => {
     const updated = applyScopedStylePatch(project, applyScope, patch, {
       activeLineId: activeCaptionLineId,
       selectedLineIds: [selectedLineId],
-      selectedWordKey:
-        selectedWordKey ||
-        (selectedLineId ? `${selectedLineId}:0` : null),
+      selectedWordKey: effectiveWordKey,
     });
     onUpdateProject(updated);
   };
 
   const scopedStyleView = resolveEffectiveStyle(
     project,
-    applyScope === 'caption' || applyScope === 'selected'
+    applyScope === 'caption'
       ? activeCaptionLineId
-      : applyScope === 'word' && selectedWordKey
-        ? selectedWordKey.split(':')[0]
-        : undefined,
-    applyScope === 'word' && selectedWordKey
-      ? parseInt(selectedWordKey.split(':')[1] || '0', 10)
+      : applyScope === 'selected'
+        ? selectedLineId || activeCaptionLineId
+        : applyScope === 'word' && effectiveWordKey
+          ? effectiveWordKey.split(':')[0]
+          : undefined,
+    applyScope === 'word' && effectiveWordKey
+      ? parseInt(effectiveWordKey.split(':')[1] || '0', 10)
       : undefined
   );
 
@@ -759,6 +800,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       ...active,
       lookId: look.id,
       style: nextStyle,
+      lineOverrides: {},
+      wordOverrides: {},
       savedCustomLooks: nextSaved,
     });
 
@@ -788,11 +831,14 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     const nextSaved = upsertCustomStyles(parsed.looks);
     setSavedCustomLooks(nextSaved);
     const primaryLook = parsed.looks[0];
-    const nextStyle = applyLookToProjectStyle(primaryLook, project.style);
+    const active = projectRef.current;
+    const nextStyle = applyLookToProjectStyle(primaryLook, active.style);
     onUpdateProject({
-      ...project,
+      ...active,
       lookId: primaryLook.id,
       style: nextStyle,
+      lineOverrides: {},
+      wordOverrides: {},
       savedCustomLooks: nextSaved,
     });
     onToast(
@@ -922,6 +968,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       selectedLineId
     );
     commitLines(next);
+    if (next.length > 0 && !next.some((l) => l.id === selectedLineId)) {
+      setSelectedLineId(next[0].id);
+    }
     onToast('Reflowed caption line lengths');
   };
 
@@ -1590,6 +1639,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       onFixSinhala={() => void handleFixSinhalaCaptions()}
       fixingSinhala={fixingSinhala}
       onClickWord={(lineId, wordIdx, rect) => {
+        setSelectedLineId(lineId);
         setSelectedWordKey(`${lineId}:${wordIdx}`);
         setPopoverState({ lineId, wordIdx, rect });
       }}
@@ -1631,6 +1681,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       onSeekTo={seekTo}
       onSelectLine={setSelectedLineId}
       onWordClick={(lineId, wordIdx, rect) => {
+        setSelectedLineId(lineId);
         setSelectedWordKey(`${lineId}:${wordIdx}`);
         setPopoverState({ lineId, wordIdx, rect });
       }}
@@ -2024,44 +2075,49 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         <div className="lg:hidden flex-1 min-h-0 bg-[#121318] border-t border-white/10 overflow-y-auto pb-16">
           {mobileTab === 'looks' && renderToolPanelContent('looks')}
           {mobileTab === 'captions' && renderRightFilesAndCaptions()}
-          {mobileTab === 'tools' && (
-            <div className="flex flex-col h-full">
-              <div className="px-3 py-2 border-b border-white/10 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                {(
-                  [
-                    { id: 'typography', label: 'Text' },
-                    { id: 'colors', label: 'Colour' },
-                    { id: 'glow', label: 'Highlight' },
-                    { id: 'bg', label: 'Outline' },
-                    { id: 'motion', label: 'Motion' },
-                    { id: 'bigword', label: 'Big word' },
-                    { id: 'position', label: 'Position' },
-                    { id: 'layout', label: 'Lines' },
-                    { id: 'videoeffects', label: 'Effects' },
-                    { id: 'fx', label: 'Audio' },
-                    { id: 'customtext', label: 'Title' },
-                    { id: 'media', label: 'Media' },
-                  ] as const
-                ).map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setActiveToolTab(t.id)}
-                    className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${
-                      activeToolTab === t.id
-                        ? 'bg-[#c8f53b] text-black'
-                        : 'bg-white/5 text-zinc-300'
-                    }`}
-                  >
-                    {t.label}
-                  </button>
-                ))}
+          {mobileTab === 'tools' && (() => {
+            const effectiveMobileToolTab: ToolTabId =
+              activeToolTab === 'looks' || activeToolTab === 'surprise'
+                ? 'typography'
+                : activeToolTab;
+            return (
+              <div className="flex flex-col h-full">
+                <div className="px-3 py-2 border-b border-white/10 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  {(
+                    [
+                      { id: 'typography', label: 'Text' },
+                      { id: 'colors', label: 'Colour' },
+                      { id: 'glow', label: 'Highlight' },
+                      { id: 'bg', label: 'Outline' },
+                      { id: 'motion', label: 'Motion' },
+                      { id: 'bigword', label: 'Big word' },
+                      { id: 'position', label: 'Position' },
+                      { id: 'layout', label: 'Lines' },
+                      { id: 'videoeffects', label: 'Effects' },
+                      { id: 'layers', label: 'Layers' },
+                      { id: 'fx', label: 'Audio' },
+                      { id: 'customtext', label: 'Title' },
+                      { id: 'media', label: 'Media' },
+                    ] as const
+                  ).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setActiveToolTab(t.id)}
+                      className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${
+                        effectiveMobileToolTab === t.id
+                          ? 'bg-[#c8f53b] text-black'
+                          : 'bg-white/5 text-zinc-300'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+                {renderToolPanelContent(effectiveMobileToolTab)}
               </div>
-              {renderToolPanelContent(
-                activeToolTab === 'looks' ? 'typography' : activeToolTab
-              )}
-            </div>
-          )}
+            );
+          })()}
           {mobileTab === 'timeline' && renderTimeline()}
         </div>
       </div>

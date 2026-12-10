@@ -116,3 +116,61 @@ test('chunkLineWordsForMotion and resolveBigWordIndex support All motion and big
   assert.equal(topRight.horizontalPos, 78);
   assert.equal(topRight.verticalPos, 20);
 });
+
+test('applyScopedStylePatch scope all clears conflicting line and word overrides without losing unrelated overrides', () => {
+  let proj = createDefaultProject('ScopeTest');
+  const firstId = proj.lines[0].id;
+  const wordKey = `${firstId}:0`;
+
+  proj = applyScopedStylePatch(
+    proj,
+    'caption',
+    { fontSizePercent: 140, rotateDeg: 6 },
+    { activeLineId: firstId }
+  );
+  proj = applyScopedStylePatch(
+    proj,
+    'word',
+    { textColor: '#ff0055', fontWeight: 'heavy' },
+    { selectedWordKey: wordKey }
+  );
+
+  // Applying a global patch to fontSizePercent and textColor must override earlier caption/word edits
+  const updated = applyScopedStylePatch(
+    proj,
+    'all',
+    { fontSizePercent: 95, textColor: '#38bdf8' },
+    {}
+  );
+
+  assert.equal(resolveEffectiveStyle(updated, firstId, 0).fontSizePercent, 95);
+  assert.equal(resolveEffectiveStyle(updated, firstId, 0).textColor, '#38bdf8');
+  // Unpatched override keys must stay preserved
+  assert.equal(resolveEffectiveStyle(updated, firstId, 0).rotateDeg, 6);
+  assert.equal(resolveEffectiveStyle(updated, firstId, 0).fontWeight, 'heavy');
+});
+
+test('chunkLineWordsForMotion honors explicit motion modes even when exactWordsPerChunk is set', () => {
+  const words = SAMPLE_LINES[1].words; // 6 words
+  assert.equal(chunkLineWordsForMotion(words, 2.3, 'one', 4).length, 1);
+  assert.equal(chunkLineWordsForMotion(words, 2.3, 'two', 4).length, 2);
+  assert.equal(chunkLineWordsForMotion(words, 2.3, 'three', 2).length, 3);
+  assert.equal(chunkLineWordsForMotion(words, 2.3, 'buildup', 4).length, 2);
+  // In whole mode, custom exactWordsPerChunk chunks the line cleanly
+  assert.equal(chunkLineWordsForMotion(words, 2.3, 'whole', 2).length, 2);
+  assert.equal(chunkLineWordsForMotion(words, 2.3, 'whole', 'auto').length, words.length);
+});
+
+test('resolveBigWordIndex preserves base textColor words on 2-word lines unless explicitly marked', () => {
+  assert.equal(resolveBigWordIndex(SAMPLE_LINES[0], 0, 'some'), -1);
+  assert.equal(resolveBigWordIndex(SAMPLE_LINES[0], 0, 'many'), -1);
+  assert.equal(resolveBigWordIndex(SAMPLE_LINES[1], 1, 'some'), 3);
+
+  const explicitShort = {
+    ...SAMPLE_LINES[0],
+    words: SAMPLE_LINES[0].words.map((w, idx) =>
+      idx === 1 ? { ...w, isBigWord: true } : w
+    ),
+  };
+  assert.equal(resolveBigWordIndex(explicitShort, 0, 'few'), 1);
+});
