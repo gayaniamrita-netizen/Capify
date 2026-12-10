@@ -1,13 +1,25 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
+  AlertCircle,
   ChevronDown,
   ChevronUp,
+  Copy,
+  Download,
+  FileJson,
+  Plus,
   Shuffle,
   Sparkles,
   Star,
+  Trash2,
+  Upload,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { CAPTION_LOOKS, DEFAULT_STYLE } from '../../constants/looks';
+import {
+  LATIN_FONT_OPTIONS,
+  SINHALA_FONT_OPTIONS,
+} from '../../utils/captionStyleSchema';
 import {
   isCyanRiseStyleActive,
   type CyanRiseSensitivity,
@@ -45,6 +57,7 @@ interface ScopedPanelProps {
 
 const LOOK_FILTER_CHIPS = [
   'All',
+  'Custom',
   'Favorites',
   'Trending',
   'Clean',
@@ -70,6 +83,7 @@ const LOOK_SPECIMEN_MAP: Record<string, { top: string; bottom: string }> = {
 
 export const StudioStylesPanel: React.FC<{
   project: Project;
+  savedCustomLooks: CaptionLook[];
   lookCategory: string;
   favorites: string[];
   onSelectCategory: (cat: string) => void;
@@ -77,8 +91,17 @@ export const StudioStylesPanel: React.FC<{
   onApplyLook: (id: string) => void;
   onSurpriseMe: () => void;
   onSavePreset: () => void;
+  onOpenStyleBuilder: (seedLook?: CaptionLook) => void;
+  onUploadStyleJson: (
+    rawText: string,
+    fileName: string
+  ) => { ok: true } | { ok: false; error: string };
+  onDownloadSampleJson: () => void;
+  onExportLookJson: (look: CaptionLook) => void;
+  onDeleteCustomLook: (id: string) => void;
 }> = ({
   project,
+  savedCustomLooks,
   lookCategory,
   favorites,
   onSelectCategory,
@@ -86,15 +109,50 @@ export const StudioStylesPanel: React.FC<{
   onApplyLook,
   onSurpriseMe,
   onSavePreset,
+  onOpenStyleBuilder,
+  onUploadStyleJson,
+  onDownloadSampleJson,
+  onExportLookJson,
+  onDeleteCustomLook,
 }) => {
-  const customLooks: CaptionLook[] = project.savedCustomLooks || [];
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [isDraggingJson, setIsDraggingJson] = useState(false);
+
+  const mergedCustomMap = new Map<string, CaptionLook>();
+  savedCustomLooks.forEach((l) => mergedCustomMap.set(l.id, { ...l, isCustom: true }));
+  (project.savedCustomLooks || []).forEach((l) => {
+    if (!mergedCustomMap.has(l.id)) {
+      mergedCustomMap.set(l.id, { ...l, isCustom: true });
+    }
+  });
+  const customLooks = Array.from(mergedCustomMap.values());
   const allLooks = [...customLooks, ...CAPTION_LOOKS];
+
   const filtered =
     lookCategory === 'All'
       ? allLooks
-      : lookCategory === 'Favorites'
-        ? allLooks.filter((l) => favorites.includes(l.id))
-        : allLooks.filter((l) => l.category === lookCategory);
+      : lookCategory === 'Custom'
+        ? customLooks
+        : lookCategory === 'Favorites'
+          ? allLooks.filter((l) => favorites.includes(l.id))
+          : allLooks.filter((l) => l.category === lookCategory);
+
+  const handleJsonFile = async (file: File) => {
+    try {
+      const text = await file.text();
+      const result = onUploadStyleJson(text, file.name);
+      if (!result.ok) {
+        setUploadError(result.error);
+      } else {
+        setUploadError(null);
+      }
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'Unable to read JSON file.'
+      );
+    }
+  };
 
   return (
     <div className="flex flex-col h-full min-h-0">
@@ -120,6 +178,92 @@ export const StudioStylesPanel: React.FC<{
         </div>
       </div>
 
+      {/* Create Style + Upload JSON Style Actions */}
+      <div
+        data-testid="style-json-dropzone"
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDraggingJson(true);
+        }}
+        onDragLeave={() => setIsDraggingJson(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDraggingJson(false);
+          const f = e.dataTransfer.files?.[0];
+          if (f) void handleJsonFile(f);
+        }}
+        className={`px-3 py-2.5 border-b border-white/10 space-y-2 shrink-0 transition ${
+          isDraggingJson ? 'bg-[#c8f53b]/10' : 'bg-white/[0.02]'
+        }`}
+      >
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            data-testid="open-style-builder-btn"
+            onClick={() => onOpenStyleBuilder()}
+            className="py-2 px-2.5 rounded-xl bg-[#c8f53b] text-black text-xs font-bold hover:brightness-105 transition flex items-center justify-center gap-1.5"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Create Style</span>
+          </button>
+          <button
+            type="button"
+            data-testid="upload-style-json-btn"
+            onClick={() => fileInputRef.current?.click()}
+            className="py-2 px-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-white text-xs font-semibold transition flex items-center justify-center gap-1.5"
+          >
+            <Upload className="w-3.5 h-3.5 text-[#c8f53b]" />
+            <span>Upload Style JSON</span>
+          </button>
+          <input
+            ref={fileInputRef}
+            data-testid="style-json-file-input"
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleJsonFile(f);
+              e.target.value = '';
+            }}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <span className="text-zinc-400 truncate">Drop .json or build custom</span>
+          <button
+            type="button"
+            data-testid="download-sample-json-btn"
+            onClick={onDownloadSampleJson}
+            className="text-[#c8f53b] hover:underline font-medium flex items-center gap-1 shrink-0"
+          >
+            <FileJson className="w-3 h-3" />
+            <span>Download Sample JSON</span>
+          </button>
+        </div>
+
+        {uploadError && (
+          <div
+            role="alert"
+            data-testid="style-json-error"
+            className="rounded-xl bg-red-500/15 border border-red-500/40 px-2.5 py-2 text-[11px] text-red-200 flex items-start justify-between gap-2"
+          >
+            <div className="flex items-start gap-1.5 min-w-0">
+              <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+              <span className="break-words">{uploadError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setUploadError(null)}
+              aria-label="Dismiss JSON error"
+              className="text-red-300 hover:text-white shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+
       <div className="px-3 py-2 flex flex-wrap gap-1.5 border-b border-white/10 shrink-0">
         {LOOK_FILTER_CHIPS.map((c) => (
           <button
@@ -138,78 +282,129 @@ export const StudioStylesPanel: React.FC<{
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto p-3">
-        <div className="grid grid-cols-2 gap-2.5">
-          {filtered.map((l) => {
-            const active = project.lookId === l.id;
-            const isFav = favorites.includes(l.id);
-            const specimen = LOOK_SPECIMEN_MAP[l.id] || {
-              top: 'captions',
-              bottom: l.name.split(' ').slice(-1)[0].toLowerCase(),
-            };
+        {filtered.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-white/15 p-5 text-center space-y-2">
+            <p className="text-xs text-zinc-400">
+              No custom styles yet. Create one or upload a JSON style preset.
+            </p>
+            <button
+              type="button"
+              onClick={() => onOpenStyleBuilder()}
+              className="px-3 py-1.5 rounded-full bg-[#c8f53b] text-black text-xs font-bold"
+            >
+              Create Style
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-2.5">
+            {filtered.map((l) => {
+              const active = project.lookId === l.id;
+              const isFav = favorites.includes(l.id);
+              const isCustom = Boolean(l.isCustom || l.customStyle);
+              const specimen = LOOK_SPECIMEN_MAP[l.id] || {
+                top: 'captions',
+                bottom: l.name.split(' ').slice(-1)[0].toLowerCase(),
+              };
 
-            return (
-              <div
-                key={l.id}
-                className={`min-h-[112px] rounded-xl border transition relative overflow-hidden ${
-                  active
-                    ? 'border-[#c8f53b] bg-[#c8f53b]/[0.08]'
-                    : 'border-white/10 bg-white/[0.03] hover:border-white/25'
-                }`}
-              >
-                <button
-                  type="button"
-                  aria-label={`Favorite ${l.name}`}
-                  onClick={() => onToggleFavorite(l.id)}
-                  className="absolute top-2 right-2 text-zinc-400 hover:text-[#c8f53b] z-10 p-0.5"
+              return (
+                <div
+                  key={l.id}
+                  data-testid={`style-card-${l.id}`}
+                  className={`min-h-[116px] rounded-xl border transition relative overflow-hidden ${
+                    active
+                      ? 'border-[#c8f53b] bg-[#c8f53b]/[0.08]'
+                      : 'border-white/10 bg-white/[0.03] hover:border-white/25'
+                  }`}
                 >
-                  <Star
-                    className={`w-3.5 h-3.5 ${
-                      isFav ? 'text-[#c8f53b] fill-[#c8f53b]' : ''
-                    }`}
-                  />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onApplyLook(l.id)}
-                  className="w-full h-full flex flex-col justify-between text-center p-2"
-                >
-                  <div
-                    className="h-[74px] w-full rounded-lg flex flex-col items-center justify-center leading-none px-1 mb-1.5"
-                    style={{
-                      background:
-                        'radial-gradient(circle at 50% 60%, rgba(255,255,255,0.08), rgba(10,10,14,0.92))',
-                    }}
+                  <button
+                    type="button"
+                    aria-label={`Favorite ${l.name}`}
+                    onClick={() => onToggleFavorite(l.id)}
+                    className="absolute top-2 right-2 text-zinc-400 hover:text-[#c8f53b] z-10 p-0.5"
                   >
-                    <span className="text-[10px] font-bold text-white/95">
-                      {specimen.top}
-                    </span>
-                    <span
-                      className={`tracking-tight px-1.5 rounded ${
-                        l.id === 'cyan-rise'
-                          ? 'text-[21px] font-black mt-0.5'
-                          : 'text-lg font-extrabold'
+                    <Star
+                      className={`w-3.5 h-3.5 ${
+                        isFav ? 'text-[#c8f53b] fill-[#c8f53b]' : ''
                       }`}
+                    />
+                  </button>
+                  {isCustom && (
+                    <div className="absolute top-1.5 left-1.5 z-10 flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        aria-label={`Duplicate or edit ${l.name}`}
+                        title="Duplicate / Edit"
+                        onClick={() => onOpenStyleBuilder(l)}
+                        className="p-1 rounded bg-black/60 hover:bg-black text-zinc-300 hover:text-[#c8f53b]"
+                      >
+                        <Copy className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Export ${l.name} JSON`}
+                        title="Export JSON"
+                        onClick={() => onExportLookJson(l)}
+                        className="p-1 rounded bg-black/60 hover:bg-black text-zinc-300 hover:text-[#c8f53b]"
+                      >
+                        <Download className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete ${l.name}`}
+                        title="Delete custom style"
+                        onClick={() => onDeleteCustomLook(l.id)}
+                        className="p-1 rounded bg-black/60 hover:bg-black text-zinc-400 hover:text-red-400"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onApplyLook(l.id)}
+                    className="w-full h-full flex flex-col justify-between text-center p-2"
+                  >
+                    <div
+                      className="h-[74px] w-full rounded-lg flex flex-col items-center justify-center leading-none px-1 mb-1.5"
                       style={{
-                        color: l.id === 'cyan-rise' ? '#00d4ff' : l.active,
-                        backgroundColor: l.pill ? l.bg : 'transparent',
-                        textShadow:
-                          l.id === 'cyan-rise'
-                            ? '0 0 16px rgba(0,212,255,0.9), 0 2px 4px rgba(0,0,0,0.95)'
-                            : `0 0 14px ${l.glow}`,
-                        transform: l.tilt ? `rotate(${l.tilt}deg)` : undefined,
+                        background:
+                          'radial-gradient(circle at 50% 60%, rgba(255,255,255,0.08), rgba(10,10,14,0.92))',
                       }}
                     >
-                      {specimen.bottom}
-                    </span>
-                  </div>
-                  <div className="text-[11px] font-medium text-zinc-200 truncate w-full">
-                    {l.name}
-                  </div>
-                </button>
-              </div>
-            );
-          })}
-        </div>
+                      <span
+                        className="text-[10px] font-bold"
+                        style={{ color: l.text || '#ffffff' }}
+                      >
+                        {specimen.top}
+                      </span>
+                      <span
+                        className={`tracking-tight px-1.5 rounded ${
+                          l.id === 'cyan-rise'
+                            ? 'text-[21px] font-black mt-0.5'
+                            : 'text-lg font-extrabold'
+                        }`}
+                        style={{
+                          color: l.id === 'cyan-rise' ? '#00d4ff' : l.active,
+                          backgroundColor: l.pill ? l.bg : 'transparent',
+                          textShadow:
+                            l.id === 'cyan-rise'
+                              ? '0 0 16px rgba(0,212,255,0.9), 0 2px 4px rgba(0,0,0,0.95)'
+                              : `0 0 14px ${l.glow}`,
+                          transform: l.tilt ? `rotate(${l.tilt}deg)` : undefined,
+                        }}
+                      >
+                        {specimen.bottom}
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-medium text-zinc-200 truncate w-full">
+                      {l.name}
+                    </div>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -222,19 +417,8 @@ export const StudioTextPanel: React.FC<ScopedPanelProps> = ({
   onPatchStyle,
   onSavePreset,
 }) => {
-  const sinhalaFonts = [
-    'Noto Sans Sinhala',
-    'Abhaya Libre',
-    'Gemunu Libre',
-    'Yaldevi',
-    'Noto Serif Sinhala',
-  ];
-  const latinFonts = [
-    'Montserrat',
-    'Plus Jakarta Sans',
-    'DM Sans',
-    'JetBrains Mono',
-  ];
+  const sinhalaFonts = SINHALA_FONT_OPTIONS;
+  const latinFonts = LATIN_FONT_OPTIONS;
 
   return (
     <div className="flex flex-col h-full min-h-0">

@@ -99,6 +99,17 @@ import {
   StudioLineSettingsPanel,
   StudioVideoEffectsPanel,
 } from './studio/StudioVideoAndLinePanels';
+import {
+  applyCaptionStyleToProjectStyle,
+  buildSampleStyleJson,
+  captionStyleSchemaToLook,
+  loadSavedCustomStyles,
+  parseUploadedStyleJson,
+  projectStyleToCaptionStyleSchema,
+  removeCustomStyle,
+  upsertCustomStyles,
+} from '../utils/captionStyleSchema';
+import { CustomStyleBuilderModal } from './studio/CustomStyleBuilderModal';
 import { StudioTimeline } from './studio/StudioTimeline';
 import { ProjectFilesPanel } from './studio/ProjectFilesPanel';
 import { SITE_MEDIA } from '../constants/mediaAssets';
@@ -109,6 +120,7 @@ import type {
   AspectRatio,
   CaptionLine,
   CaptionLook,
+  CaptionStyleSchema,
   EditorMode,
   LineLengthMode,
   MobileEditorTab,
@@ -201,6 +213,13 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   const [videoUrl, setVideoUrl] = useState<string | null>(initialVideoUrl);
   const [showExport, setShowExport] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [savedCustomLooks, setSavedCustomLooks] = useState<CaptionLook[]>(() =>
+    loadSavedCustomStyles()
+  );
+  const [showStyleBuilder, setShowStyleBuilder] = useState(false);
+  const [builderSeedSchema, setBuilderSeedSchema] = useState<
+    CaptionStyleSchema | undefined
+  >(undefined);
   const [translatingLayer, setTranslatingLayer] = useState(false);
   const [fixingSinhala, setFixingSinhala] = useState(false);
   const [analyzingVoice, setAnalyzingVoice] = useState(false);
@@ -219,6 +238,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const sampleBgRef = useRef<HTMLImageElement | null>(null);
   const ownedBlobUrlRef = useRef<string | null>(null);
+  const preBuilderSnapshotRef = useRef<{
+    lookId: string;
+    style: ProjectStyle;
+  } | null>(null);
   const lastWordKeyRef = useRef<string>('');
   const timeRef = useRef(currentTime);
   timeRef.current = currentTime;
@@ -564,7 +587,11 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   };
 
   const applyLook = (lookId: string, toast = false) => {
-    const allLooks = [...(project.savedCustomLooks || []), ...CAPTION_LOOKS];
+    const allLooks = [
+      ...savedCustomLooks,
+      ...(project.savedCustomLooks || []),
+      ...CAPTION_LOOKS,
+    ];
     const l = allLooks.find((x) => x.id === lookId);
     if (!l) return;
     const nextStyle = applyLookToProjectStyle(l, project.style);
@@ -630,28 +657,201 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       : undefined
   );
 
+  const downloadJsonText = (filename: string, jsonText: string) => {
+    const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+  };
+
   const handleSaveCustomPreset = () => {
-    const existing = project.savedCustomLooks || [];
-    const customLook: CaptionLook = {
+    const existing = savedCustomLooks;
+    const schema = projectStyleToCaptionStyleSchema(project.style, {
       id: `custom_${Date.now()}`,
       name: `Custom #${existing.length + 1}`,
-      category: 'Trending',
-      text: project.style.textColor,
-      active: project.style.activeColor,
-      bg: project.style.bgColor,
-      pill: project.style.bgEnabled,
-      stroke: project.style.strokeWidth > 0 ? project.style.outlineColor : 'none',
-      glow: project.style.activeColor,
-      anim: 'pop',
-      tilt: project.style.rotateDeg || 0,
-    };
+      category: 'Custom',
+    });
+    const customLook = captionStyleSchemaToLook(schema);
+    const nextSaved = upsertCustomStyles([customLook]);
+    setSavedCustomLooks(nextSaved);
     onUpdateProject({
       ...project,
       lookId: customLook.id,
-      savedCustomLooks: [customLook, ...existing],
+      savedCustomLooks: nextSaved,
     });
     setFavorites((prev) => [customLook.id, ...prev]);
     onToast(`Saved "${customLook.name}" to Styles`);
+  };
+
+  const handleOpenStyleBuilder = (seedLook?: CaptionLook) => {
+    preBuilderSnapshotRef.current = {
+      lookId: project.lookId,
+      style: { ...project.style },
+    };
+    if (seedLook) {
+      if (seedLook.customStyle) {
+        const cloned: CaptionStyleSchema = JSON.parse(
+          JSON.stringify(seedLook.customStyle)
+        );
+        cloned.id = `custom_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+        cloned.name = `${seedLook.name} Copy`;
+        setBuilderSeedSchema(cloned);
+      } else {
+        const seedStyle = applyLookToProjectStyle(seedLook, project.style);
+        setBuilderSeedSchema(
+          projectStyleToCaptionStyleSchema(seedStyle, {
+            id: `custom_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+            name: `${seedLook.name} Custom`,
+            category: 'Custom',
+            anim: seedLook.anim,
+          })
+        );
+      }
+    } else {
+      setBuilderSeedSchema(
+        projectStyleToCaptionStyleSchema(project.style, {
+          id: `custom_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+          name: `Custom Style #${savedCustomLooks.length + 1}`,
+          category: 'Custom',
+        })
+      );
+    }
+    setShowStyleBuilder(true);
+  };
+
+  const handleLivePreviewBuilderSchema = (schema: CaptionStyleSchema) => {
+    const active = projectRef.current;
+    const previewStyle = applyCaptionStyleToProjectStyle(schema, active.style);
+    onUpdateProject({
+      ...active,
+      style: previewStyle,
+    });
+  };
+
+  const handleCancelStyleBuilder = () => {
+    const snap = preBuilderSnapshotRef.current;
+    preBuilderSnapshotRef.current = null;
+    setShowStyleBuilder(false);
+    if (snap) {
+      onUpdateProject({
+        ...projectRef.current,
+        lookId: snap.lookId,
+        style: snap.style,
+      });
+    }
+  };
+
+  const handleCommitCustomStyleSchema = (
+    schema: CaptionStyleSchema,
+    exportJson: boolean
+  ) => {
+    const look = captionStyleSchemaToLook(schema);
+    const nextSaved = upsertCustomStyles([look]);
+    setSavedCustomLooks(nextSaved);
+    const active = projectRef.current;
+    const nextStyle = applyLookToProjectStyle(look, active.style);
+    preBuilderSnapshotRef.current = null;
+    setShowStyleBuilder(false);
+    onUpdateProject({
+      ...active,
+      lookId: look.id,
+      style: nextStyle,
+      savedCustomLooks: nextSaved,
+    });
+
+    if (exportJson) {
+      const slug =
+        look.name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '_')
+          .replace(/^_|_$/g, '') || 'caption_style';
+      downloadJsonText(`${slug}.json`, JSON.stringify(schema, null, 2));
+      onToast(`Saved "${look.name}" and exported ${slug}.json`);
+    } else {
+      onToast(`Applied and saved "${look.name}"`);
+    }
+  };
+
+  const handleUploadStyleJson = (
+    rawText: string,
+    _fileName: string
+  ): { ok: true } | { ok: false; error: string } => {
+    const parsed = parseUploadedStyleJson(rawText);
+    if (!parsed.ok) {
+      onToast(parsed.error, 'error');
+      return { ok: false, error: parsed.error };
+    }
+
+    const nextSaved = upsertCustomStyles(parsed.looks);
+    setSavedCustomLooks(nextSaved);
+    const primaryLook = parsed.looks[0];
+    const nextStyle = applyLookToProjectStyle(primaryLook, project.style);
+    onUpdateProject({
+      ...project,
+      lookId: primaryLook.id,
+      style: nextStyle,
+      savedCustomLooks: nextSaved,
+    });
+    onToast(
+      `Applied "${primaryLook.name}"${
+        parsed.looks.length > 1
+          ? ` (+${parsed.looks.length - 1} more saved)`
+          : ''
+      }`
+    );
+    return { ok: true };
+  };
+
+  const handleDownloadSampleJson = () => {
+    downloadJsonText('capify_sample_caption_styles.json', buildSampleStyleJson());
+    onToast('Downloaded capify_sample_caption_styles.json');
+  };
+
+  const handleExportLookJson = (look: CaptionLook) => {
+    const schema =
+      look.customStyle ||
+      projectStyleToCaptionStyleSchema(
+        applyLookToProjectStyle(look, project.style),
+        {
+          id: look.id,
+          name: look.name,
+          category: look.category,
+          anim: look.anim,
+        }
+      );
+    const slug =
+      look.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_|_$/g, '') || 'caption_style';
+    downloadJsonText(`${slug}.json`, JSON.stringify(schema, null, 2));
+    onToast(`Exported ${slug}.json`);
+  };
+
+  const handleDeleteCustomLook = (lookId: string) => {
+    const nextSaved = removeCustomStyle(lookId);
+    setSavedCustomLooks(nextSaved);
+    const remainingProjectCustom = (project.savedCustomLooks || []).filter(
+      (l) => l.id !== lookId
+    );
+    if (project.lookId === lookId) {
+      const fallback = CAPTION_LOOKS[0];
+      onUpdateProject({
+        ...project,
+        lookId: fallback.id,
+        style: applyLookToProjectStyle(fallback, project.style),
+        savedCustomLooks: nextSaved.length ? nextSaved : remainingProjectCustom,
+      });
+    } else {
+      onUpdateProject({
+        ...project,
+        savedCustomLooks: nextSaved.length ? nextSaved : remainingProjectCustom,
+      });
+    }
+    onToast('Deleted custom style');
   };
 
   const handleRunAutoEdit = (
@@ -993,6 +1193,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       return (
         <StudioStylesPanel
           project={project}
+          savedCustomLooks={savedCustomLooks}
           lookCategory={lookCategory}
           favorites={favorites}
           onSelectCategory={setLookCategory}
@@ -1008,6 +1209,11 @@ export const EditorShell: React.FC<EditorShellProps> = ({
             applyLook(rand.id, true);
           }}
           onSavePreset={handleSaveCustomPreset}
+          onOpenStyleBuilder={handleOpenStyleBuilder}
+          onUploadStyleJson={handleUploadStyleJson}
+          onDownloadSampleJson={handleDownloadSampleJson}
+          onExportLookJson={handleExportLookJson}
+          onDeleteCustomLook={handleDeleteCustomLook}
         />
       );
     }
@@ -1955,6 +2161,27 @@ export const EditorShell: React.FC<EditorShellProps> = ({
             onToast('Updated word emphasis');
           }}
           onClose={() => setPopoverState(null)}
+        />
+      )}
+
+      {/* Custom Caption Style Builder Modal */}
+      {showStyleBuilder && (
+        <CustomStyleBuilderModal
+          initialSchema={builderSeedSchema}
+          availableLooks={[...savedCustomLooks, ...CAPTION_LOOKS]}
+          currentStyle={project.style}
+          sampleWords={
+            project.lines.find((l) => l.id === activeCaptionLineId)?.words ||
+            project.lines[0]?.words
+          }
+          onLivePreview={handleLivePreviewBuilderSchema}
+          onSaveAndApply={(schema) =>
+            handleCommitCustomStyleSchema(schema, false)
+          }
+          onSaveAndExportJson={(schema) =>
+            handleCommitCustomStyleSchema(schema, true)
+          }
+          onCancel={handleCancelStyleBuilder}
         />
       )}
 

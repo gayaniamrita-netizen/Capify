@@ -21,6 +21,7 @@ import {
   linesNeedSinhalaNormalization,
   normalizeCaptionLines,
 } from './utils/captions';
+import { loadSavedCustomStyles } from './utils/captionStyleSchema';
 import { detectCyanRiseEmphasis } from './utils/cyanRiseEngine';
 import {
   clearSavedAiKeyFromDevice,
@@ -323,7 +324,13 @@ function CapifyAppContent() {
       setProjects((prev) => [sample!, ...prev]);
     }
     if (lookId) {
-      const l = CAPTION_LOOKS.find((x) => x.id === lookId);
+      const savedCustom = loadSavedCustomStyles();
+      const allAvailableLooks = [
+        ...savedCustom,
+        ...(sample.savedCustomLooks || []),
+        ...CAPTION_LOOKS,
+      ];
+      const l = allAvailableLooks.find((x) => x.id === lookId);
       if (l) {
         const nextStyle = applyLookToProjectStyle(l, sample.style);
         const nextLines =
@@ -343,6 +350,7 @@ function CapifyAppContent() {
           style: nextStyle,
           lines: nextLines,
           layers: nextLayers,
+          savedCustomLooks: savedCustom.length ? savedCustom : sample.savedCustomLooks,
         };
         handleUpdateProject(sample);
       }
@@ -490,7 +498,7 @@ function CapifyAppContent() {
           )}
 
           {view === 'looks' && (
-            <LooksGalleryView onSelectLook={handleOpenSample} />
+            <LooksGalleryView onSelectLook={handleOpenSample} onToast={showToast} />
           )}
 
           {view === 'projects' && (

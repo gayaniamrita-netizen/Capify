@@ -10,6 +10,7 @@ import {
   isCyanRiseStyleActive,
   isWordCyanRiseEmphasized,
 } from './cyanRiseEngine';
+import { applyTextCasing, loadSavedCustomStyles } from './captionStyleSchema';
 import {
   chunkLineWordsForMotion,
   computeVideoEffectTransform,
@@ -86,6 +87,7 @@ function resolveWordFont(
 ): string {
   const weightNum =
     weightOverride ??
+    style.numericFontWeight ??
     (style.fontWeight === 'heavy' ? 900 : style.fontWeight === 'medium' ? 600 : 800);
   const family = SINHALA_CHAR_RE.test(wordText)
     ? style.fontFamily || 'Noto Sans Sinhala'
@@ -194,7 +196,8 @@ export function drawCaptionLineOnCanvas(
   const visibleWords = chunkLineWordsForMotion(
     words,
     time,
-    mergedStyle.wordsAppear || 'whole'
+    mergedStyle.wordsAppear || 'whole',
+    mergedStyle.styleAnimation !== undefined ? mergedStyle.exactWordsPerLine : 'auto'
   );
   if (!visibleWords.length) {
     ctx.restore();
@@ -254,14 +257,20 @@ export function drawCaptionLineOnCanvas(
     ctxAny.letterSpacing = `${mergedStyle.letterSpacing * resScale}px`;
   }
 
-  const spacing = (mergedStyle.wordSpacing || 10) * resScale;
-  const maxLineW = w * 0.84;
+  const strokeClearance = Math.round((mergedStyle.strokeWidth || 0) * 2.1 * resScale);
+  const spacing = (mergedStyle.wordSpacing || 10) * resScale + strokeClearance;
+  const maxWidthFrac =
+    Math.max(35, Math.min(98, mergedStyle.maxWidthPercent ?? 84)) / 100;
+  const maxLineW = w * maxWidthFrac;
   const activeWordIdxInLine = mergedStyle.wordTiming
     ? resolveActiveWordIndexInLine(words, time)
     : -1;
 
   const measureWord = (wd: CaptionWord, idxInFull: number, wordStyle: ProjectStyle) => {
-    const wordText = normalizeSinhalaText(wd.text);
+    const wordText = applyTextCasing(
+      normalizeSinhalaText(wd.text),
+      wordStyle.textCase
+    );
     const isEmph = isCyanRise
       ? isWordCyanRiseEmphasized(wd, idxInFull, words)
       : idxInFull === bigWordIdxInFull;
@@ -274,7 +283,7 @@ export function drawCaptionLineOnCanvas(
         ? cyanTargetScale
         : 1
       : isEmph
-        ? 1.32
+        ? 1.24
         : 1;
     const sz = Math.round(
       (wordStyle.fontSize || mergedStyle.fontSize || 34) *
@@ -362,7 +371,10 @@ export function drawCaptionLineOnCanvas(
 
     row.forEach((item) => {
       const { word: wd, width: ww, fontSize: fSize, isBig, cyanTargetScale, wordStyle } = item;
-      const wordText = normalizeSinhalaText(wd.text);
+      const wordText = applyTextCasing(
+        normalizeSinhalaText(wd.text),
+        wordStyle.textCase
+      );
       const safeLetterSpacing = SINHALA_CHAR_RE.test(wordText)
         ? '0px'
         : `${(wordStyle.letterSpacing ?? 0) * resScale}px`;
@@ -440,18 +452,24 @@ export function drawCaptionLineOnCanvas(
           : 0;
 
       let wordOffsetY = 0;
-      if (isActive && comesIn === 'word-rise') {
-        wordOffsetY = (1 - Math.min(1, wordProgress * 3)) * 10 * resScale;
+      const animStyle = wordStyle.styleAnimation;
+      if (isActive && (comesIn === 'word-rise' || animStyle === 'fade-up' || animStyle === 'rise')) {
+        wordOffsetY = (1 - Math.min(1, wordProgress * 3.2)) * 10 * resScale;
       }
 
+      const targetActiveScale = wordStyle.activeWordScale ?? (
+        style.anim === 'slam' ? 1.12 : style.anim === 'pop' || comesIn === 'pop' ? 1.07 : 1
+      );
       const scale =
-        isActive && style.anim === 'slam'
-          ? 1.12
-          : isActive && style.anim === 'pop'
-            ? 1.06
-            : isActive && comesIn === 'pop'
-              ? 1.07
-              : 1;
+        animStyle === 'none'
+          ? 1
+          : isActive
+            ? animStyle === 'pop-scale' || animStyle === 'slam'
+              ? targetActiveScale
+              : animStyle
+                ? Math.max(1, targetActiveScale * 0.98)
+                : targetActiveScale
+            : 1;
 
       ctx.save();
       if ('letterSpacing' in ctxAny) {
@@ -467,21 +485,22 @@ export function drawCaptionLineOnCanvas(
         (hlMode === 'fill' && isActive && wordStyle.bgEnabled);
 
       if (showPill) {
-        const padX = 10 * resScale;
-        const padY = 6 * resScale;
-        ctx.fillStyle = wordStyle.bgColor || '#7c3aed';
+        const padX = (wordStyle.bgPaddingX ?? 10) * resScale;
+        const padY = (wordStyle.bgPaddingY ?? 6) * resScale;
+        const pillOpacity = (wordStyle.bgOpacity ?? 100) / 100;
+        ctx.fillStyle = hexToRgba(wordStyle.bgColor || '#7c3aed', pillOpacity);
         ctx.beginPath();
         ctx.roundRect(
           -ww / 2 - padX,
           -fSize / 2 - padY,
           ww + padX * 2,
           fSize + padY * 2,
-          (wordStyle.bgRadius || 10) * resScale
+          (wordStyle.bgRadius ?? 10) * resScale
         );
         ctx.fill();
       } else if (isActive && hlMode === 'fill' && !wordStyle.bgEnabled) {
-        const padX = 8 * resScale;
-        const padY = 4 * resScale;
+        const padX = (wordStyle.bgPaddingX ?? 8) * resScale;
+        const padY = (wordStyle.bgPaddingY ?? 4) * resScale;
         ctx.fillStyle = hexToRgba(wordStyle.activeColor || '#c8f53b', 0.24);
         ctx.beginPath();
         ctx.roundRect(
@@ -489,25 +508,38 @@ export function drawCaptionLineOnCanvas(
           -fSize / 2 - padY,
           ww + padX * 2,
           fSize + padY * 2,
-          (wordStyle.bgRadius || 8) * resScale
+          (wordStyle.bgRadius ?? 8) * resScale
         );
         ctx.fill();
       }
 
-      // Shadow setup (scaled cleanly with canvas resolution)
+      // Shadow & glow setup (scaled cleanly with canvas resolution)
       const shadowMode = wordStyle.shadowMode ?? 'drop';
       const shadowAlpha = (wordStyle.shadowOpacity ?? 88) / 100;
-      const shadowBlurPx = ((wordStyle.shadowSoftness ?? 100) / 100) * 18 * resScale;
-      if (shadowMode === 'drop') {
-        ctx.shadowColor = hexToRgba(wordStyle.shadowColor || '#000000', shadowAlpha);
-        ctx.shadowBlur = Math.max(2 * resScale, shadowBlurPx * 0.65);
+      const shadowBlurPx =
+        wordStyle.shadowBlur !== undefined
+          ? wordStyle.shadowBlur * resScale
+          : ((wordStyle.shadowSoftness ?? 100) / 100) * 18 * resScale;
+
+      if ((isActive || isBig) && wordStyle.glowEnabled && (hlMode === 'glow' || shadowMode === 'glow' || wordStyle.glowColor)) {
+        const gCol = wordStyle.glowColor || wordStyle.activeColor || '#c8f53b';
+        ctx.shadowColor = hexToRgba(gCol, 0.85);
+        ctx.shadowBlur = Math.max(10 * resScale, shadowBlurPx * 1.2);
         ctx.shadowOffsetX = 0;
-        ctx.shadowOffsetY = 3 * resScale;
-      } else if (shadowMode === 'glow' || (wordStyle.glowEnabled && isActive && hlMode === 'glow')) {
-        ctx.shadowColor =
-          hlMode === 'glow' && isActive
-            ? wordStyle.activeColor || '#c8f53b'
-            : hexToRgba(wordStyle.shadowColor || wordStyle.activeColor || '#c8f53b', shadowAlpha);
+        ctx.shadowOffsetY = 0;
+      } else if (shadowMode === 'drop') {
+        ctx.shadowColor = hexToRgba(wordStyle.shadowColor || '#000000', shadowAlpha);
+        ctx.shadowBlur =
+          wordStyle.shadowBlur !== undefined
+            ? shadowBlurPx
+            : Math.max(2 * resScale, shadowBlurPx * 0.65);
+        ctx.shadowOffsetX = (wordStyle.shadowOffsetX ?? 0) * resScale;
+        ctx.shadowOffsetY = (wordStyle.shadowOffsetY ?? 3) * resScale;
+      } else if (shadowMode === 'glow') {
+        ctx.shadowColor = hexToRgba(
+          wordStyle.glowColor || wordStyle.shadowColor || wordStyle.activeColor || '#c8f53b',
+          shadowAlpha
+        );
         ctx.shadowBlur = Math.max(8 * resScale, shadowBlurPx);
         ctx.shadowOffsetX = 0;
         ctx.shadowOffsetY = 0;
@@ -697,7 +729,13 @@ export function drawEditorFrame(
   const activeLineIdx = findActiveCaptionLineIndex(project.lines, time);
   const activePrimaryLine = activeLineIdx >= 0 ? project.lines[activeLineIdx] : undefined;
 
-  const look = CAPTION_LOOKS.find((x) => x.id === project.lookId) || CAPTION_LOOKS[0];
+  const allAvailableLooks = [
+    ...loadSavedCustomStyles(),
+    ...(project.savedCustomLooks || []),
+    ...CAPTION_LOOKS,
+  ];
+  const look =
+    allAvailableLooks.find((x) => x.id === project.lookId) || CAPTION_LOOKS[0];
   const resolvedBaseStyle = resolveEffectiveStyle(project, activePrimaryLine?.id);
   const renderStyle: RenderCaptionStyle = {
     ...resolvedBaseStyle,

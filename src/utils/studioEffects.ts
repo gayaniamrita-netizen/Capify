@@ -506,9 +506,19 @@ export function shiftSingleLineTiming(
 export function chunkLineWordsForMotion(
   words: CaptionWord[],
   time: number,
-  mode: WordsAppearMode
+  mode: WordsAppearMode,
+  exactWordsPerChunk?: number | 'auto'
 ): CaptionWord[] {
-  if (!words.length || mode === 'whole') return words;
+  if (!words.length) return words;
+  const hasExplicitChunk =
+    typeof exactWordsPerChunk === 'number' &&
+    exactWordsPerChunk >= 1 &&
+    exactWordsPerChunk <= 8;
+
+  if (mode === 'whole' && (!hasExplicitChunk || words.length <= (exactWordsPerChunk as number))) {
+    return words;
+  }
+
   let activeIdx = resolveActiveWordIndexInLine(words, time);
   if (activeIdx < 0) {
     if (time < words[0].start) activeIdx = 0;
@@ -522,7 +532,13 @@ export function chunkLineWordsForMotion(
     return words.slice(0, activeIdx + 1);
   }
 
-  const groupSize = mode === 'one' ? 1 : mode === 'two' ? 2 : 3;
+  const groupSize = hasExplicitChunk
+    ? (exactWordsPerChunk as number)
+    : mode === 'one'
+      ? 1
+      : mode === 'two'
+        ? 2
+        : 3;
   const groupStart = Math.floor(activeIdx / groupSize) * groupSize;
   return words.slice(groupStart, groupStart + groupSize);
 }

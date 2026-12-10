@@ -118,6 +118,71 @@ export interface CaptionLayer {
   lines: CaptionLine[];
 }
 
+export type TextCaseMode = 'normal' | 'uppercase' | 'lowercase' | 'capitalize';
+export type StyleAnimationType =
+  | 'none'
+  | 'pop-scale'
+  | 'fade-up'
+  | 'rise'
+  | 'slam'
+  | 'slide'
+  | 'glow';
+
+export interface CaptionStyleShadow {
+  x: number;
+  y: number;
+  blur: number;
+  color: string;
+  opacity?: number;
+}
+
+export interface CaptionStylePill {
+  enabled: boolean;
+  color: string;
+  paddingX: number;
+  paddingY: number;
+  borderRadius: number;
+  opacity: number;
+}
+
+export interface CaptionStyleSchema {
+  id?: string;
+  name: string;
+  category?: string;
+  textCase?: TextCaseMode;
+  typography: {
+    fontFamily: string;
+    latinFontFamily?: string;
+    fontWeight: number | FontWeightOption;
+    fontSize: number;
+    fontSizePercent?: number;
+    lineHeight: number;
+    letterSpacing: number;
+  };
+  colors: {
+    text: string;
+    active: string;
+    emphasis?: string;
+    glow?: string;
+    outline?: string;
+    outlineWidth?: number;
+    shadow?: CaptionStyleShadow;
+    backgroundPill?: CaptionStylePill;
+  };
+  layout: {
+    positionX: number;
+    positionY: number;
+    maxWidthPercent: number;
+    wordsPerChunk: number;
+    rotateDeg?: number;
+    opacity?: number;
+  };
+  animation: {
+    type: StyleAnimationType;
+    activeWordScale: number;
+  };
+}
+
 export interface CaptionLook {
   id: string;
   name: string;
@@ -132,6 +197,8 @@ export interface CaptionLook {
   tilt: number;
   previewTop?: string;
   previewBottom?: string;
+  isCustom?: boolean;
+  customStyle?: CaptionStyleSchema;
 }
 
 export interface ProjectStyle {
@@ -142,9 +209,12 @@ export interface ProjectStyle {
   lineHeight: number;
   letterSpacing: number;
   fontWeight: FontWeightOption;
+  numericFontWeight?: number;
+  textCase?: TextCaseMode;
   wordSpacing: number;
   verticalPos: number;
   horizontalPos: number;
+  maxWidthPercent?: number;
   positionAnchor: PositionAnchor;
   rotateDeg: number;
   opacity: number;
@@ -156,10 +226,14 @@ export interface ProjectStyle {
   bigWordColor: string;
   bigWordColorMode: BigWordColorMode;
   activeColor: string;
+  glowColor?: string;
   highlightMode: HighlightMode;
   bgColor: string;
   bgEnabled: boolean;
   bgRadius: number;
+  bgPaddingX?: number;
+  bgPaddingY?: number;
+  bgOpacity?: number;
   glowEnabled: boolean;
   glowIntensity: number;
   strokeWidth: number;
@@ -168,8 +242,13 @@ export interface ProjectStyle {
   shadowColor: string;
   shadowOpacity: number;
   shadowSoftness: number;
+  shadowOffsetX?: number;
+  shadowOffsetY?: number;
+  shadowBlur?: number;
   wordsAppear: WordsAppearMode;
   comesIn: MotionComesIn;
+  styleAnimation?: StyleAnimationType;
+  activeWordScale?: number;
   bigWordFrequency: BigWordFrequency;
   bigWordComesIn: BigWordComesIn;
   bigWordPosition: BigWordPosition;

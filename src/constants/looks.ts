@@ -1,3 +1,4 @@
+import { applyCaptionStyleToProjectStyle } from '../utils/captionStyleSchema';
 import type { CaptionLine, CaptionLook, Project, ProjectStyle } from '../types/capify';
 
 export const CAPTION_LOOKS: CaptionLook[] = [
@@ -253,10 +254,33 @@ export function applyLookToProjectStyle(
   look: CaptionLook,
   currentStyle: ProjectStyle
 ): ProjectStyle {
+  if (look.customStyle) {
+    return applyCaptionStyleToProjectStyle(look.customStyle, {
+      ...DEFAULT_STYLE,
+      ...currentStyle,
+    });
+  }
+
+  const resetCustomOverrides: Partial<ProjectStyle> = {
+    textCase: 'normal',
+    numericFontWeight: undefined,
+    glowColor: undefined,
+    shadowOffsetX: 0,
+    shadowOffsetY: 3,
+    shadowBlur: undefined,
+    bgPaddingX: 10,
+    bgPaddingY: 6,
+    bgOpacity: 100,
+    maxWidthPercent: 84,
+    styleAnimation: undefined,
+    activeWordScale: undefined,
+  };
+
   if (look.id === 'cyan-rise') {
     return {
       ...DEFAULT_STYLE,
       ...currentStyle,
+      ...resetCustomOverrides,
       textColor: '#ffffff',
       textColorMode: 'solid',
       activeColor: '#00d4ff',
@@ -285,6 +309,7 @@ export function applyLookToProjectStyle(
   return {
     ...DEFAULT_STYLE,
     ...currentStyle,
+    ...resetCustomOverrides,
     textColor: look.text,
     textColorMode: 'solid',
     activeColor: look.active,
