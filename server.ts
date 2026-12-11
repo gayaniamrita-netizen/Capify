@@ -7,6 +7,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, LiveServerMessage, Modality } from '@google/genai';
 import {
   HttpStatusError,
+  normalizeGeminiModelId,
   normalizeProviderId,
   runProofreadSinhalaLines,
   runTestProvider,
@@ -56,6 +57,24 @@ function buildProviderConfig(req: express.Request): ProviderRequestConfig {
       : typeof req.body?.model === 'string'
         ? req.body.model
         : '';
+  const fixSinhalaModel =
+    typeof req.headers['x-fix-sinhala-model'] === 'string'
+      ? req.headers['x-fix-sinhala-model']
+      : typeof req.body?.fixSinhalaModel === 'string'
+        ? req.body.fixSinhalaModel
+        : undefined;
+  const translateModel =
+    typeof req.headers['x-translate-model'] === 'string'
+      ? req.headers['x-translate-model']
+      : typeof req.body?.translateModel === 'string'
+        ? req.body.translateModel
+        : undefined;
+  const liveModel =
+    typeof req.headers['x-live-model'] === 'string'
+      ? req.headers['x-live-model']
+      : typeof req.body?.liveModel === 'string'
+        ? req.body.liveModel
+        : undefined;
   const customBaseUrl =
     typeof req.headers['x-provider-base-url'] === 'string'
       ? req.headers['x-provider-base-url']
@@ -65,6 +84,9 @@ function buildProviderConfig(req: express.Request): ProviderRequestConfig {
     provider,
     apiKey,
     model,
+    fixSinhalaModel,
+    translateModel,
+    liveModel,
     customBaseUrl,
     serverGeminiKey: getServerGeminiKey(),
   };
@@ -312,7 +334,7 @@ wss.on('connection', async (clientWs) => {
     });
   };
 
-  const initSession = async (overrideKey?: string) => {
+  const initSession = async (overrideKey?: string, preferredLiveModel?: string) => {
     if (session || connecting || closed) return;
     connecting = true;
     const key = (overrideKey || '').trim() || getServerGeminiKey();
@@ -331,28 +353,48 @@ wss.on('connection', async (clientWs) => {
       return;
     }
 
+    const requestedLive = normalizeGeminiModelId(
+      preferredLiveModel,
+      'gemini-3.5-transcribe-live'
+    );
+    const liveCandidates = Array.from(
+      new Set([
+        requestedLive,
+        'gemini-3.5-transcribe-live',
+        'gemini-4-live',
+        'gemini-2.5-flash-native-audio-preview-09-2025',
+      ])
+    );
+
     try {
-      try {
-        session = await connectLive(betaClient, 'gemini-3.5-transcribe-live', {
-          responseModalities: [Modality.TEXT],
-          inputAudioTranscription: { languageCodes: [] },
-        });
-      } catch {
+      let lastLiveErr: unknown = null;
+      for (const candidateModel of liveCandidates) {
         try {
-          session = await connectLive(betaClient, 'gemini-4-live', {
-            responseModalities: [Modality.AUDIO],
-            inputAudioTranscription: {},
-            systemInstruction:
-              'You are a silent transcription listener for Sri Lankan Sinhala and English speech. Never reply verbally; just listen.',
-          });
-        } catch {
-          session = await connectLive(betaClient, 'gemini-2.5-flash-native-audio-preview-09-2025', {
-            responseModalities: [Modality.AUDIO],
-            inputAudioTranscription: {},
-            systemInstruction:
-              'You are a silent transcription listener for Sri Lankan Sinhala and English speech. Never reply verbally; just listen.',
-          });
+          const isDedicatedStt = candidateModel === 'gemini-3.5-transcribe-live';
+          session = await connectLive(
+            betaClient,
+            candidateModel,
+            isDedicatedStt
+              ? {
+                  responseModalities: [Modality.TEXT],
+                  inputAudioTranscription: { languageCodes: [] },
+                }
+              : {
+                  responseModalities: [Modality.AUDIO],
+                  inputAudioTranscription: {},
+                  systemInstruction:
+                    'You are a silent transcription listener for Sri Lankan Sinhala and English speech. Never reply verbally; just listen.',
+                }
+          );
+          break;
+        } catch (err) {
+          lastLiveErr = err;
         }
+      }
+      if (!session) {
+        throw lastLiveErr instanceof Error
+          ? lastLiveErr
+          : new Error('Failed to connect to Gemini Live transcription');
       }
 
       while (bufferedAudio.length > 0 && session && !closed) {
@@ -386,11 +428,12 @@ wss.on('connection', async (clientWs) => {
       const parsed = JSON.parse(raw.toString()) as {
         type?: string;
         apiKey?: string;
+        model?: string;
         audio?: string;
       };
       if (parsed?.type === 'init') {
         clearTimeout(autoInitTimer);
-        void initSession(parsed.apiKey);
+        void initSession(parsed.apiKey, parsed.model);
         return;
       }
       if (parsed?.audio && typeof parsed.audio === 'string') {

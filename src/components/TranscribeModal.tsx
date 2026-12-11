@@ -247,7 +247,7 @@ export const TranscribeModal: React.FC<TranscribeModalProps> = ({
           'x-mime-type': payloadMime,
           'x-duration-sec': String(detectedDuration || 0),
           'x-language-mode': selectedMode,
-          ...buildProviderRequestHeaders(aiSettings),
+          ...buildProviderRequestHeaders(aiSettings, 'transcription'),
         },
         body: payloadBuffer,
       });

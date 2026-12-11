@@ -14,7 +14,12 @@ import {
 } from 'lucide-react';
 import { normalizeSinhalaText } from '../../shared/sinhalaNormalizer';
 import { SITE_MEDIA } from '../constants/mediaAssets';
-import { buildProviderRequestHeaders, getProviderMeta } from '../utils/aiProviderConfig';
+import {
+  buildProviderRequestHeaders,
+  getProviderMeta,
+  isGeminiProvider,
+  resolveTaskGeminiModel,
+} from '../utils/aiProviderConfig';
 import { safeParseJsonResponse } from '../utils/api';
 import { computeRmsLevel, downsampleTo16kPCM, int16ToBase64 } from '../utils/audioResample';
 import { segmentsToCaptionLines } from '../utils/captions';
@@ -282,6 +287,7 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
         JSON.stringify({
           type: 'init',
           apiKey: cfg.provider === 'gemini' ? cfg.apiKey.trim() : '',
+          model: resolveTaskGeminiModel(cfg, 'live'),
         })
       );
     };
@@ -369,7 +375,7 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
               'Content-Type': 'application/octet-stream',
               'x-mime-type': mime.split(';')[0],
               'x-language-mode': languageModeRef.current,
-              ...buildProviderRequestHeaders(aiSettingsRef.current),
+              ...buildProviderRequestHeaders(aiSettingsRef.current, 'transcription'),
             },
             body: buf,
           });
@@ -594,7 +600,13 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
           <div className="text-xs text-zinc-300 flex items-center gap-2">
             <KeyRound className="w-3.5 h-3.5 text-[#c8f53b]" />
             <span>
-              Active AI: <strong className="text-white">{providerMeta.name}</strong> ({aiSettings.model})
+              Active AI: <strong className="text-white">{providerMeta.name}</strong> (
+              {isGeminiProvider(aiSettings.provider)
+                ? engine === 'gemini-live'
+                  ? resolveTaskGeminiModel(aiSettings, 'live')
+                  : resolveTaskGeminiModel(aiSettings, 'transcription')
+                : aiSettings.model}
+              )
             </span>
           </div>
           <button

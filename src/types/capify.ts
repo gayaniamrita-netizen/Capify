@@ -310,10 +310,19 @@ export type AiProviderId =
   | 'elevenlabs'
   | 'custom';
 
+export type GeminiTaskRequirement =
+  | 'transcription'
+  | 'fixSinhala'
+  | 'live'
+  | 'translation';
+
 export interface AiProviderSettings {
   provider: AiProviderId;
   apiKey: string;
   model: string;
+  fixSinhalaModel?: string;
+  liveModel?: string;
+  translateModel?: string;
   customBaseUrl: string;
   rememberKeyOnDevice: boolean;
 }

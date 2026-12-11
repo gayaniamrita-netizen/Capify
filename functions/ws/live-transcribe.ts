@@ -1,3 +1,4 @@
+import { normalizeGeminiModelId } from '../../shared/aiProviders';
 import { normalizeSinhalaText } from '../../shared/sinhalaNormalizer';
 
 interface CFWebSocket extends WebSocket {
@@ -36,7 +37,7 @@ export async function onRequest(context: PagesWsContext): Promise<Response> {
   let closed = false;
   let readySent = false;
 
-  const connectUpstream = async (overrideKey?: string) => {
+  const connectUpstream = async (overrideKey?: string, preferredLiveModel?: string) => {
     if (upstreamWs || closed) return;
     const key = (overrideKey || '').trim() || (env?.GEMINI_API_KEY || '').trim();
     if (!key) {
@@ -72,21 +73,31 @@ export async function onRequest(context: PagesWsContext): Promise<Response> {
       ws.accept?.();
       upstreamWs = ws;
 
+      const selectedModel = normalizeGeminiModelId(
+        preferredLiveModel,
+        'gemini-3.5-transcribe-live'
+      );
+      const isDedicatedStt = selectedModel === 'gemini-3.5-transcribe-live';
+
       ws.send(
         JSON.stringify({
           setup: {
-            model: 'models/gemini-2.5-flash-native-audio-preview-09-2025',
+            model: `models/${selectedModel}`,
             generationConfig: {
-              responseModalities: ['AUDIO'],
+              responseModalities: [isDedicatedStt ? 'TEXT' : 'AUDIO'],
             },
-            inputAudioTranscription: {},
-            systemInstruction: {
-              parts: [
-                {
-                  text: 'You are a silent transcription listener. Never reply verbally; just listen.',
-                },
-              ],
-            },
+            inputAudioTranscription: isDedicatedStt ? { languageCodes: [] } : {},
+            ...(isDedicatedStt
+              ? {}
+              : {
+                  systemInstruction: {
+                    parts: [
+                      {
+                        text: 'You are a silent transcription listener. Never reply verbally; just listen.',
+                      },
+                    ],
+                  },
+                }),
           },
         })
       );
@@ -159,11 +170,12 @@ export async function onRequest(context: PagesWsContext): Promise<Response> {
       const parsed = JSON.parse(typeof ev.data === 'string' ? ev.data : '{}') as {
         type?: string;
         apiKey?: string;
+        model?: string;
         audio?: string;
       };
       if (parsed.type === 'init') {
         clearTimeout(fallbackInit);
-        void connectUpstream(parsed.apiKey);
+        void connectUpstream(parsed.apiKey, parsed.model);
         return;
       }
       if (parsed.audio && upstreamWs && readySent) {

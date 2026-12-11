@@ -11,6 +11,7 @@ import {
   Heading,
   HelpCircle,
   Highlighter,
+  KeyRound,
   Languages,
   Layers,
   Move,
@@ -74,7 +75,12 @@ import {
   resolveEffectiveStyle,
   shiftSingleLineTiming,
 } from '../utils/studioEffects';
-import { buildProviderRequestHeaders } from '../utils/aiProviderConfig';
+import {
+  buildProviderRequestHeaders,
+  getGeminiModelDisplayLabel,
+  isGeminiProvider,
+  resolveTaskGeminiModel,
+} from '../utils/aiProviderConfig';
 import { safeParseJsonResponse } from '../utils/api';
 import { drawEditorFrame } from '../utils/canvasRenderer';
 import { formatTime } from '../utils/sinhala';
@@ -138,6 +144,8 @@ interface EditorShellProps {
   initialVideoUrl?: string | null;
   mediaPreview?: ProjectMediaPreview;
   aiSettings: AiProviderSettings;
+  onUpdateAiSettings?: (next: AiProviderSettings) => void;
+  onOpenAiSettings?: () => void;
   onUpdateProject: (updated: Project) => void;
   onMediaAttached?: (projectId: string, file: File) => void | Promise<void>;
   onExit: () => void;
@@ -170,6 +178,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   initialVideoUrl = null,
   mediaPreview,
   aiSettings,
+  onUpdateAiSettings,
+  onOpenAiSettings,
   onUpdateProject,
   onMediaAttached,
   onExit,
@@ -1087,13 +1097,18 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     setTranslatingLayer(true);
     try {
       const lineTexts = project.lines.map((l) => l.words.map((w) => w.text).join(' '));
+      const translateModel = resolveTaskGeminiModel(aiSettings, 'translation');
       const resp = await fetch('/api/translate-captions', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...buildProviderRequestHeaders(aiSettings),
+          ...buildProviderRequestHeaders(aiSettings, 'translation'),
         },
-        body: JSON.stringify({ lines: lineTexts, targetLanguage: 'en' }),
+        body: JSON.stringify({
+          lines: lineTexts,
+          targetLanguage: 'en',
+          translateModel,
+        }),
       });
       const data = await safeParseJsonResponse<{ translations?: string[] }>(resp);
       const translations: string[] = data.translations || [];
@@ -1153,13 +1168,14 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       const lineTexts = normalizedLines.map((l) =>
         l.words.map((w) => w.text).join(' ')
       );
+      const fixSinhalaModel = resolveTaskGeminiModel(aiSettings, 'fixSinhala');
       const resp = await fetch('/api/proofread-sinhala', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...buildProviderRequestHeaders(aiSettings),
+          ...buildProviderRequestHeaders(aiSettings, 'fixSinhala'),
         },
-        body: JSON.stringify({ lines: lineTexts }),
+        body: JSON.stringify({ lines: lineTexts, fixSinhalaModel }),
       });
       const data = await safeParseJsonResponse<{ lines?: string[] }>(resp);
       const repaired = Array.isArray(data.lines) ? data.lines : [];
@@ -1167,7 +1183,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         repaired[idx] ? reconcileCaptionLineText(line, repaired[idx]) : line
       );
       commitLines(nextLines);
-      onToast('Repaired Sinhala spelling & Unicode script');
+      onToast(
+        `Repaired Sinhala spelling with ${getGeminiModelDisplayLabel(fixSinhalaModel)}`
+      );
     } catch (err) {
       const fallbackCleaned = normalizeCaptionLines(project.lines);
       if (linesNeedSinhalaNormalization(project.lines)) {
@@ -1638,6 +1656,20 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       onOpenLive={onOpenLive}
       onFixSinhala={() => void handleFixSinhalaCaptions()}
       fixingSinhala={fixingSinhala}
+      fixSinhalaModel={resolveTaskGeminiModel(aiSettings, 'fixSinhala')}
+      isGeminiActive={
+        isGeminiProvider(aiSettings.provider) || aiSettings.provider === 'elevenlabs'
+      }
+      onChangeFixSinhalaModel={(nextModel) => {
+        onUpdateAiSettings?.({
+          ...aiSettings,
+          fixSinhalaModel: nextModel,
+        });
+        onToast(
+          `Fix Sinhala model set to ${getGeminiModelDisplayLabel(nextModel)}`
+        );
+      }}
+      onOpenAiSettings={onOpenAiSettings}
       onClickWord={(lineId, wordIdx, rect) => {
         setSelectedLineId(lineId);
         setSelectedWordKey(`${lineId}:${wordIdx}`);
@@ -1766,6 +1798,21 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {onOpenAiSettings && (
+            <button
+              type="button"
+              data-testid="editor-ai-models-btn"
+              onClick={() => {
+                setPopoverState(null);
+                onOpenAiSettings();
+              }}
+              title="Choose Gemini models per task"
+              className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-zinc-200 transition"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-[#c8f53b]" />
+              <span>AI Models</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {

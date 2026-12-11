@@ -1,15 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_FIX_SINHALA_GEMINI_MODEL as SERVER_FIX_SINHALA_DEFAULT,
   base64ToUint8Array,
+  isDeprecatedGeminiModel,
+  normalizeGeminiModelId,
   normalizeProviderId,
   parseTimestampedTranscript,
+  resolveGeminiModelCandidates,
+  resolveProofreadGeminiCandidates,
   uint8ArrayToBase64,
   validateCustomEndpointUrl,
 } from '../../shared/aiProviders';
 import {
   AI_PROVIDER_OPTIONS,
+  DEFAULT_AI_SETTINGS,
+  DEFAULT_FIX_SINHALA_GEMINI_MODEL,
+  GEMINI_FIX_SINHALA_MODELS,
+  GEMINI_LIVE_MODELS,
+  GEMINI_MODEL_CATALOG,
+  GEMINI_TRANSCRIPTION_MODELS,
+  GEMINI_TRANSLATION_MODELS,
   buildProviderRequestHeaders,
+  resolveTaskGeminiModel,
+  sanitizeGeminiModelSelection,
 } from './aiProviderConfig';
 import {
   linesNeedSinhalaNormalization,
@@ -144,3 +158,68 @@ test('normalizeCaptionLines and reconcileCaptionLineText repair Sinhala while pr
   assert.equal(reconciled.words[2].emphasized, true);
   assert.equal(reconciled.words[2].end, 2.1);
 });
+
+test('Gemini model catalog exposes all requirement-based models without deprecated models and defaults Fix Sinhala to gemini-3.5-flash', () => {
+  assert.equal(DEFAULT_FIX_SINHALA_GEMINI_MODEL, 'gemini-3.5-flash');
+  assert.equal(SERVER_FIX_SINHALA_DEFAULT, 'gemini-3.5-flash');
+  assert.equal(DEFAULT_AI_SETTINGS.fixSinhalaModel, 'gemini-3.5-flash');
+
+  assert.ok(GEMINI_TRANSCRIPTION_MODELS.some((m) => m.id === 'gemini-4-hydrogen'));
+  assert.ok(GEMINI_TRANSCRIPTION_MODELS.some((m) => m.id === 'gemini-3.5-transcribe'));
+  assert.ok(GEMINI_TRANSCRIPTION_MODELS.some((m) => m.id === 'gemini-2.5-pro'));
+  assert.ok(GEMINI_FIX_SINHALA_MODELS.some((m) => m.id === 'gemini-3.5-flash'));
+  assert.ok(GEMINI_FIX_SINHALA_MODELS.some((m) => m.id === 'gemini-3.5-flash-lite'));
+  assert.ok(GEMINI_LIVE_MODELS.some((m) => m.id === 'gemini-3.5-transcribe-live'));
+  assert.ok(GEMINI_LIVE_MODELS.some((m) => m.id === 'gemini-4-live'));
+  assert.ok(GEMINI_TRANSLATION_MODELS.some((m) => m.id === 'gemini-3.5-flash'));
+
+  for (const m of GEMINI_MODEL_CATALOG) {
+    assert.equal(isDeprecatedGeminiModel(m.id), false, `Deprecated model found: ${m.id}`);
+  }
+
+  assert.equal(normalizeGeminiModelId('gemini-2.0-flash'), 'gemini-4-hydrogen');
+  assert.equal(normalizeGeminiModelId('gemini-1.5-pro'), 'gemini-4-hydrogen');
+  assert.equal(sanitizeGeminiModelSelection('gemini-pro', 'gemini-3.5-flash'), 'gemini-3.5-flash');
+  assert.equal(sanitizeGeminiModelSelection('gemini-2.5-pro', 'gemini-3.5-flash'), 'gemini-2.5-pro');
+
+  // Fix Sinhala defaults to gemini-3.5-flash even if transcription model is gemini-4-hydrogen
+  assert.deepEqual(
+    resolveProofreadGeminiCandidates({ model: 'gemini-4-hydrogen' }).slice(0, 2),
+    ['gemini-3.5-flash', 'gemini-3.5-flash-lite']
+  );
+
+  // User override on Fix Sinhala is placed first ahead of fallback cascade
+  assert.equal(
+    resolveProofreadGeminiCandidates({
+      model: 'gemini-4-hydrogen',
+      fixSinhalaModel: 'gemini-2.5-pro',
+    })[0],
+    'gemini-2.5-pro'
+  );
+
+  // Selected transcription/live model is respected first for capify-gemini too
+  assert.equal(
+    resolveGeminiModelCandidates('gemini-3.5-transcribe', ['gemini-4-hydrogen'])[0],
+    'gemini-3.5-transcribe'
+  );
+
+  const customHeaders = buildProviderRequestHeaders(
+    {
+      ...DEFAULT_AI_SETTINGS,
+      model: 'gemini-2.5-pro',
+      fixSinhalaModel: 'gemini-3.5-flash',
+      liveModel: 'gemini-4-live',
+      translateModel: 'gemini-3.5-flash-lite',
+    },
+    'fixSinhala'
+  );
+  assert.equal(customHeaders['x-provider-model'], 'gemini-3.5-flash');
+  assert.equal(customHeaders['x-fix-sinhala-model'], 'gemini-3.5-flash');
+  assert.equal(customHeaders['x-live-model'], 'gemini-4-live');
+  assert.equal(customHeaders['x-translate-model'], 'gemini-3.5-flash-lite');
+  assert.equal(
+    resolveTaskGeminiModel({ ...DEFAULT_AI_SETTINGS, fixSinhalaModel: undefined }, 'fixSinhala'),
+    'gemini-3.5-flash'
+  );
+});
+

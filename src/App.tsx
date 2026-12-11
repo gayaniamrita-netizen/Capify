@@ -451,6 +451,8 @@ function CapifyAppContent() {
           initialVideoUrl={pendingVideoUrl}
           mediaPreview={mediaPreviews[currentProject.id]}
           aiSettings={aiSettings}
+          onUpdateAiSettings={handleSaveAiSettings}
+          onOpenAiSettings={() => setAccountModalSection('ai')}
           onUpdateProject={handleUpdateProject}
           onMediaAttached={persistMediaForProject}
           onExit={() => setView('home')}

@@ -19,6 +19,9 @@ export interface ProviderRequestConfig {
   provider: ProviderId;
   apiKey: string;
   model: string;
+  fixSinhalaModel?: string;
+  translateModel?: string;
+  liveModel?: string;
   customBaseUrl: string;
   serverGeminiKey?: string;
 }
@@ -308,12 +311,54 @@ async function callGeminiRest(
   throw new HttpStatusError(502, lastMsg);
 }
 
-function normalizeGeminiModelId(raw?: string): string {
+export const DEFAULT_FIX_SINHALA_GEMINI_MODEL = 'gemini-3.5-flash';
+
+export function isDeprecatedGeminiModel(raw?: string): boolean {
+  const m = (raw || '').trim().toLowerCase();
+  if (!m) return false;
+  return /^gemini-(1\.5|2\.0)-/.test(m) || m === 'gemini-pro';
+}
+
+export function normalizeGeminiModelId(
+  raw?: string,
+  fallback = 'gemini-4-hydrogen'
+): string {
   const m = (raw || '').trim();
-  if (!m || m === 'gemini-2.0-flash' || m === 'gemini-2.0-pro') {
-    return 'gemini-4-hydrogen';
+  if (!m || isDeprecatedGeminiModel(m)) {
+    return fallback;
   }
   return m;
+}
+
+export function resolveGeminiModelCandidates(
+  preferredRaw: string | undefined,
+  fallbacks: string[],
+  defaultModel = 'gemini-4-hydrogen'
+): string[] {
+  const preferred = normalizeGeminiModelId(preferredRaw, defaultModel);
+  return Array.from(new Set([preferred, ...fallbacks].filter(Boolean)));
+}
+
+export function resolveProofreadGeminiCandidates(
+  cfg: Pick<ProviderRequestConfig, 'fixSinhalaModel' | 'model'>
+): string[] {
+  const rawFixModel = (cfg.fixSinhalaModel || '').trim();
+  const preferred = rawFixModel
+    ? normalizeGeminiModelId(rawFixModel, DEFAULT_FIX_SINHALA_GEMINI_MODEL)
+    : DEFAULT_FIX_SINHALA_GEMINI_MODEL;
+  const effectivePrimary =
+    preferred === 'gemini-3.5-transcribe'
+      ? DEFAULT_FIX_SINHALA_GEMINI_MODEL
+      : preferred;
+  return Array.from(
+    new Set([
+      effectivePrimary,
+      DEFAULT_FIX_SINHALA_GEMINI_MODEL,
+      'gemini-3.5-flash-lite',
+      'gemini-4-hydrogen',
+      'gemini-2.5-flash',
+    ])
+  );
 }
 
 function normalizeParsedSegments(segments: ParsedSegment[]): ParsedSegment[] {
@@ -708,10 +753,7 @@ export async function runProofreadSinhalaLines(
 
   if (effectiveCfg.provider === 'capify-gemini' || effectiveCfg.provider === 'gemini') {
     const isServer = effectiveCfg.provider === 'capify-gemini';
-    const userModel = normalizeGeminiModelId(effectiveCfg.model);
-    const models = isServer
-      ? ['gemini-4-hydrogen', 'gemini-2.5-flash']
-      : [userModel === 'gemini-3.5-transcribe' ? 'gemini-4-hydrogen' : userModel, 'gemini-4-hydrogen', 'gemini-2.5-flash'];
+    const models = resolveProofreadGeminiCandidates(effectiveCfg);
     const raw = await callGeminiRest(
       key,
       models,
@@ -814,10 +856,11 @@ export async function runTranscribeAudio(
 
   if (cfg.provider === 'capify-gemini' || cfg.provider === 'gemini') {
     const isServer = cfg.provider === 'capify-gemini';
-    const preferred = normalizeGeminiModelId(cfg.model);
-    const models = isServer
-      ? ['gemini-4-hydrogen', 'gemini-3.5-transcribe']
-      : [preferred, 'gemini-4-hydrogen', 'gemini-3.5-transcribe'];
+    const models = resolveGeminiModelCandidates(
+      cfg.model,
+      ['gemini-4-hydrogen', 'gemini-3.5-transcribe'],
+      'gemini-4-hydrogen'
+    );
 
     const durationHint =
       Number.isFinite(durationSec) && durationSec > 0
@@ -971,9 +1014,14 @@ export async function runTranscribeAudio(
 
     if (languageMode === 'translate' && segments.length > 0) {
       try {
+        const translateModels = resolveGeminiModelCandidates(
+          cfg.translateModel || cfg.model,
+          ['gemini-4-hydrogen', 'gemini-3.5-flash'],
+          'gemini-4-hydrogen'
+        );
         const translationsRaw = await callGeminiRest(
           key,
-          isServer ? ['gemini-4-hydrogen'] : [preferred || 'gemini-4-hydrogen'],
+          translateModels,
           [
             {
               parts: [
@@ -1134,10 +1182,11 @@ export async function runTranscribeChunk(
 
   if (cfg.provider === 'capify-gemini' || cfg.provider === 'gemini') {
     const isServer = cfg.provider === 'capify-gemini';
-    const preferred = normalizeGeminiModelId(cfg.model);
-    const models = isServer
-      ? ['gemini-4-hydrogen', 'gemini-3.5-transcribe', 'gemini-2.5-flash']
-      : [preferred, 'gemini-4-hydrogen', 'gemini-2.5-flash'];
+    const models = resolveGeminiModelCandidates(
+      cfg.model,
+      ['gemini-4-hydrogen', 'gemini-3.5-transcribe', 'gemini-2.5-flash'],
+      'gemini-4-hydrogen'
+    );
 
     const prompt =
       languageMode === 'sinhala'
@@ -1167,9 +1216,14 @@ export async function runTranscribeChunk(
     let translation = '';
     if (languageMode === 'translate') {
       try {
+        const chunkTranslateModels = resolveGeminiModelCandidates(
+          cfg.translateModel || cfg.model,
+          ['gemini-4-hydrogen', 'gemini-3.5-flash', 'gemini-2.5-flash'],
+          'gemini-4-hydrogen'
+        );
         translation = await callGeminiRest(
           key,
-          isServer ? ['gemini-4-hydrogen', 'gemini-2.5-flash'] : [preferred || 'gemini-4-hydrogen'],
+          chunkTranslateModels,
           [
             {
               parts: [
@@ -1278,11 +1332,14 @@ export async function runTranslateCaptions(
     const isServer = effectiveCfg.provider === 'capify-gemini';
     const targetDesc =
       targetLanguage === 'si' ? 'natural spoken Unicode Sinhala' : 'natural concise English';
+    const translateModels = resolveGeminiModelCandidates(
+      effectiveCfg.translateModel || effectiveCfg.model,
+      ['gemini-4-hydrogen', 'gemini-3.5-flash', 'gemini-2.5-flash'],
+      'gemini-4-hydrogen'
+    );
     const raw = await callGeminiRest(
       key,
-      isServer
-        ? ['gemini-4-hydrogen', 'gemini-2.5-flash']
-        : [effectiveCfg.model || 'gemini-2.5-flash', 'gemini-2.5-flash'],
+      translateModels,
       [
         {
           parts: [
@@ -1350,7 +1407,9 @@ export async function runTestProvider(
   const key = resolveEffectiveKey(cfg);
 
   if (cfg.provider === 'capify-gemini' || cfg.provider === 'gemini') {
-    const model = encodeURIComponent(cfg.model || 'gemini-2.5-flash');
+    const model = encodeURIComponent(
+      normalizeGeminiModelId(cfg.model, 'gemini-4-hydrogen')
+    );
     const resp = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}?key=${encodeURIComponent(
         key

@@ -30,11 +30,27 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function buildConfig(request: Request, env: PagesContext['env'], bodyProvider?: string, bodyModel?: string): ProviderRequestConfig {
+function buildConfig(
+  request: Request,
+  env: PagesContext['env'],
+  overrides?: {
+    provider?: string;
+    model?: string;
+    fixSinhalaModel?: string;
+    translateModel?: string;
+    liveModel?: string;
+  }
+): ProviderRequestConfig {
   return {
-    provider: normalizeProviderId(request.headers.get('x-ai-provider') || bodyProvider),
+    provider: normalizeProviderId(request.headers.get('x-ai-provider') || overrides?.provider),
     apiKey: request.headers.get('x-provider-api-key') || '',
-    model: request.headers.get('x-provider-model') || bodyModel || '',
+    model: request.headers.get('x-provider-model') || overrides?.model || '',
+    fixSinhalaModel:
+      request.headers.get('x-fix-sinhala-model') || overrides?.fixSinhalaModel || undefined,
+    translateModel:
+      request.headers.get('x-translate-model') || overrides?.translateModel || undefined,
+    liveModel:
+      request.headers.get('x-live-model') || overrides?.liveModel || undefined,
     customBaseUrl: request.headers.get('x-provider-base-url') || '',
     serverGeminiKey: env?.GEMINI_API_KEY || '',
   };
@@ -107,7 +123,10 @@ export async function onRequest(context: PagesContext): Promise<Response> {
         provider?: string;
         model?: string;
       };
-      const cfg = buildConfig(request, env, body.provider, body.model);
+      const cfg = buildConfig(request, env, {
+        provider: body.provider,
+        model: body.model,
+      });
       const res = await runTestProvider(cfg);
       return jsonResponse(res);
     }
@@ -139,11 +158,14 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       const body = (await request.json().catch(() => ({}))) as {
         lines?: string[];
         targetLanguage?: string;
+        translateModel?: string;
       };
       if (!Array.isArray(body.lines) || body.lines.length === 0) {
         return jsonResponse({ error: 'lines array is required.' }, 400);
       }
-      const cfg = buildConfig(request, env);
+      const cfg = buildConfig(request, env, {
+        translateModel: body.translateModel,
+      });
       const translations = await runTranslateCaptions(
         cfg,
         body.lines,
@@ -155,11 +177,14 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     if (request.method === 'POST' && subPath === 'proofread-sinhala') {
       const body = (await request.json().catch(() => ({}))) as {
         lines?: string[];
+        fixSinhalaModel?: string;
       };
       if (!Array.isArray(body.lines) || body.lines.length === 0) {
         return jsonResponse({ error: 'lines array is required.' }, 400);
       }
-      const cfg = buildConfig(request, env);
+      const cfg = buildConfig(request, env, {
+        fixSinhalaModel: body.fixSinhalaModel,
+      });
       const corrected = await runProofreadSinhalaLines(cfg, body.lines);
       return jsonResponse({ lines: corrected });
     }
