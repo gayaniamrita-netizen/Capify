@@ -12,7 +12,7 @@ import {
   Upload,
   Wand2,
 } from 'lucide-react';
-import { normalizeSinhalaText } from '../../shared/sinhalaNormalizer';
+import { sanitizeLiveSinhalaTranscript } from '../../shared/sinhalaNormalizer';
 import { SITE_MEDIA } from '../constants/mediaAssets';
 import {
   buildProviderRequestHeaders,
@@ -21,10 +21,18 @@ import {
   resolveTaskGeminiModel,
 } from '../utils/aiProviderConfig';
 import { safeParseJsonResponse } from '../utils/api';
-import { computeRmsLevel, downsampleTo16kPCM, int16ToBase64 } from '../utils/audioResample';
+import {
+  computeRmsLevel,
+  downsampleTo16kPCM,
+  encodeWav16k,
+  int16ToBase64,
+} from '../utils/audioResample';
 import { segmentsToCaptionLines } from '../utils/captions';
-import { estimateSpokenWordWeight } from '../utils/captionTiming';
 import { detectCyanRiseEmphasis } from '../utils/cyanRiseEngine';
+import {
+  buildTimedTranscriptSegment,
+  concatInt16Chunks,
+} from '../utils/liveCaptureHelpers';
 import { buildSubtitleFile, formatTime, transliterateSinglish } from '../utils/sinhala';
 import { OptimizedImage } from './OptimizedImage';
 import type {
@@ -74,7 +82,7 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
 }) => {
   const providerMeta = getProviderMeta(aiSettings.provider);
   const [engine, setEngine] = useState<LiveEngine>('gemini-live');
-  const [languageMode, setLanguageMode] = useState<LanguageMode>('mixed');
+  const [languageMode, setLanguageMode] = useState<LanguageMode>('sinhala');
   const [isRecording, setIsRecording] = useState(false);
   const [statusText, setStatusText] = useState('Ready');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -90,17 +98,29 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
+  const gainNodeRef = useRef<GainNode | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
-  const mediaRecRef = useRef<MediaRecorder | null>(null);
   const speechRecRef = useRef<SpeechRecognitionInstance | null>(null);
   const rafRef = useRef<number | null>(null);
   const timerRef = useRef<number | null>(null);
+  const chunkTimerRef = useRef<number | null>(null);
+
   const startTimeRef = useRef<number>(0);
   const utteranceStartSecRef = useRef<number | null>(null);
   const utteranceLastVoiceSecRef = useRef<number | null>(null);
   const recordingFlagRef = useRef(false);
-  const chunkTimerRef = useRef<number | null>(null);
+
+  const interimTextRef = useRef('');
+  const activeEngineRef = useRef<LiveEngine>('gemini-live');
+  const pcmBufferRef = useRef<Int16Array[]>([]);
+  const chunkPeakRmsRef = useRef(0);
+  const chunkSendingRef = useRef(false);
+  const liveReadyRef = useRef(false);
+  const liveLastEventAtRef = useRef(0);
+  const liveFirstVoiceAtRef = useRef(0);
+  const switchingFallbackRef = useRef(false);
+
   const languageModeRef = useRef(languageMode);
   languageModeRef.current = languageMode;
   const aiSettingsRef = useRef(aiSettings);
@@ -110,6 +130,7 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
     return () => {
       stopAllCapture();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const markSpeechOnset = (offsetBackSec = 0.04) => {
@@ -159,7 +180,7 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
     ctx.stroke();
 
     const liveRms = Math.sqrt(sumSq / Math.max(1, bufferLength));
-    if (recordingFlagRef.current && liveRms > 0.032) {
+    if (recordingFlagRef.current && liveRms > 0.025) {
       markSpeechOnset(0.03);
     }
 
@@ -173,16 +194,7 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
     segEngine: LiveEngine,
     translation?: string
   ) => {
-    const cleaned = normalizeSinhalaText(text).trim();
-    if (!cleaned) {
-      utteranceStartSecRef.current = null;
-      utteranceLastVoiceSecRef.current = null;
-      return;
-    }
     const nowSec = Math.max(0.2, (performance.now() - startTimeRef.current) / 1000);
-    const words = cleaned.split(/\s+/).filter(Boolean);
-    const totalWeight = words.reduce((acc, w) => acc + estimateSpokenWordWeight(w), 0);
-    const estDur = Math.max(0.45, Math.min(5.5, totalWeight * 0.24));
     const observedOnset = utteranceStartSecRef.current;
     const observedOffset = utteranceLastVoiceSecRef.current;
     utteranceStartSecRef.current = null;
@@ -190,37 +202,85 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
 
     setSegments((prev) => {
       const prevEnd = prev.length ? prev[prev.length - 1].endSec : 0;
-      const candidateEnd =
-        observedOffset !== null && observedOffset > 0.1
-          ? Math.min(nowSec, observedOffset + 0.08)
-          : nowSec;
-      const candidateStart =
-        observedOnset !== null
-          ? Math.max(observedOnset, candidateEnd - Math.max(estDur * 1.4, 2.8))
-          : candidateEnd - estDur;
-      const startSec = Number(
-        Math.max(prevEnd, Math.min(candidateEnd - 0.3, candidateStart)).toFixed(2)
+      const built = buildTimedTranscriptSegment(
+        text,
+        segEngine,
+        prevEnd,
+        nowSec,
+        observedOnset,
+        observedOffset,
+        translation
       );
-      const maxReasonableEnd = Math.max(startSec + 0.45, Math.min(candidateEnd, startSec + estDur * 1.35));
-      const endSec = Number(
-        (observedOffset !== null ? Math.min(candidateEnd, maxReasonableEnd) : Math.max(startSec + 0.45, candidateEnd)).toFixed(2)
-      );
-      return [
-        ...prev,
-        {
-          id: `seg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          text: cleaned,
-          translation: translation || undefined,
-          startSec,
-          endSec: Math.max(Number((startSec + 0.35).toFixed(2)), endSec),
-          isFinal: true,
-          engine: segEngine,
-        },
-      ];
+      if (!built) return prev;
+      return [...prev, built];
     });
   };
 
+  const flushBufferedWavChunk = async (force = false) => {
+    if (chunkSendingRef.current) return;
+    const pendingChunks = pcmBufferRef.current;
+    const peakRms = chunkPeakRmsRef.current;
+    if (!pendingChunks.length) return;
+
+    const merged = concatInt16Chunks(pendingChunks);
+    // Require at least 0.35s (5600 samples @ 16kHz) and noticeable audio activity unless forced
+    if (merged.length < 5600) {
+      if (force) pcmBufferRef.current = [];
+      return;
+    }
+    if (!force && peakRms < 0.012) {
+      pcmBufferRef.current = [];
+      chunkPeakRmsRef.current = 0;
+      return;
+    }
+
+    pcmBufferRef.current = [];
+    chunkPeakRmsRef.current = 0;
+    chunkSendingRef.current = true;
+
+    try {
+      setInterimText((cur) => cur || 'Transcribing Sinhala speech...');
+      interimTextRef.current = interimTextRef.current || '';
+      const wavBuffer = encodeWav16k(merged, 16000);
+      const resp = await fetch('/api/transcribe-chunk', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'x-mime-type': 'audio/wav',
+          'x-language-mode': languageModeRef.current,
+          ...buildProviderRequestHeaders(aiSettingsRef.current, 'transcription'),
+        },
+        body: wavBuffer,
+      });
+      const data = await safeParseJsonResponse<{ text?: string; translation?: string }>(resp);
+      setInterimText('');
+      interimTextRef.current = '';
+      if (data.text) {
+        appendFinalSegment(data.text, 'gemini-chunk', data.translation);
+        setStatusText('Listening (Sinhala Precision)');
+      }
+    } catch (err) {
+      setInterimText('');
+      interimTextRef.current = '';
+      if (recordingFlagRef.current) {
+        setErrorMsg(err instanceof Error ? err.message : 'Chunk transcription failed');
+      }
+    } finally {
+      chunkSendingRef.current = false;
+    }
+  };
+
   const stopAllCapture = () => {
+    const pendingInterim = sanitizeLiveSinhalaTranscript(interimTextRef.current).trim();
+    const hadBufferedVoice = pcmBufferRef.current.length > 0 && chunkPeakRmsRef.current >= 0.015;
+    const usedEngine = activeEngineRef.current;
+
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      try {
+        wsRef.current.send(JSON.stringify({ type: 'flush' }));
+      } catch {}
+    }
+
     recordingFlagRef.current = false;
     setIsRecording(false);
     setMicLevel(0);
@@ -243,6 +303,12 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
       } catch {}
       processorRef.current = null;
     }
+    if (gainNodeRef.current) {
+      try {
+        gainNodeRef.current.disconnect();
+      } catch {}
+      gainNodeRef.current = null;
+    }
     if (audioCtxRef.current) {
       try {
         audioCtxRef.current.close();
@@ -255,12 +321,6 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
       } catch {}
       wsRef.current = null;
     }
-    if (mediaRecRef.current && mediaRecRef.current.state !== 'inactive') {
-      try {
-        mediaRecRef.current.stop();
-      } catch {}
-      mediaRecRef.current = null;
-    }
     if (speechRecRef.current) {
       try {
         speechRecRef.current.stop();
@@ -271,13 +331,27 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
+
+    if (pendingInterim && !pendingInterim.startsWith('Transcribing')) {
+      appendFinalSegment(pendingInterim, usedEngine);
+    } else if (hadBufferedVoice && usedEngine === 'gemini-chunk') {
+      void flushBufferedWavChunk(true);
+    } else {
+      pcmBufferRef.current = [];
+      chunkPeakRmsRef.current = 0;
+    }
+
     utteranceStartSecRef.current = null;
     utteranceLastVoiceSecRef.current = null;
+    interimTextRef.current = '';
     setInterimText('');
     setStatusText('Stopped');
   };
 
-  const setupAudioVisualizer = async (stream: MediaStream) => {
+  const setupAudioPipeline = async (
+    stream: MediaStream,
+    onPcmFrame?: (pcm16k: Int16Array, rmsLvl: number) => void
+  ) => {
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext })
@@ -287,18 +361,74 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
       await audioCtx.resume();
     }
     audioCtxRef.current = audioCtx;
+
     const source = audioCtx.createMediaStreamSource(stream);
     const analyser = audioCtx.createAnalyser();
     analyser.fftSize = 512;
     source.connect(analyser);
     analyserRef.current = analyser;
     drawWaveform();
+
+    if (onPcmFrame) {
+      const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+      const zeroGain = audioCtx.createGain();
+      zeroGain.gain.value = 0;
+      processorRef.current = processor;
+      gainNodeRef.current = zeroGain;
+      source.connect(processor);
+      processor.connect(zeroGain);
+      zeroGain.connect(audioCtx.destination);
+
+      processor.onaudioprocess = (ev) => {
+        if (!recordingFlagRef.current) return;
+        const input = ev.inputBuffer.getChannelData(0);
+        const rmsLvl = computeRmsLevel(input);
+        setMicLevel(rmsLvl);
+        if (rmsLvl > 0.025) {
+          markSpeechOnset(0.05);
+        }
+        const pcm16k = downsampleTo16kPCM(input, audioCtx.sampleRate, 16000);
+        onPcmFrame(pcm16k, rmsLvl);
+      };
+    }
+
     return { audioCtx, source };
   };
 
+  const switchLiveToChunkFallback = (reason: string) => {
+    if (!recordingFlagRef.current || switchingFallbackRef.current) return;
+    switchingFallbackRef.current = true;
+    activeEngineRef.current = 'gemini-chunk';
+    setEngine('gemini-chunk');
+    setErrorMsg(null);
+    setStatusText(`Auto-switched to Precision Sinhala AI (${reason})`);
+
+    if (wsRef.current) {
+      try {
+        wsRef.current.close();
+      } catch {}
+      wsRef.current = null;
+    }
+
+    if (chunkTimerRef.current === null) {
+      chunkTimerRef.current = window.setInterval(() => {
+        if (!recordingFlagRef.current) return;
+        void flushBufferedWavChunk(false);
+      }, 2600);
+    }
+    void flushBufferedWavChunk(true);
+  };
+
   const startGeminiLive = async (stream: MediaStream) => {
+    activeEngineRef.current = 'gemini-live';
+    liveReadyRef.current = false;
+    liveLastEventAtRef.current = performance.now();
+    liveFirstVoiceAtRef.current = 0;
+    switchingFallbackRef.current = false;
+    pcmBufferRef.current = [];
+    chunkPeakRmsRef.current = 0;
+
     setStatusText('Connecting to Gemini Live...');
-    const { audioCtx, source } = await setupAudioVisualizer(stream);
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${protocol}//${window.location.host}/ws/live-transcribe`);
@@ -311,6 +441,7 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
           type: 'init',
           apiKey: cfg.provider === 'gemini' ? cfg.apiKey.trim() : '',
           model: resolveTaskGeminiModel(cfg, 'live'),
+          languageMode: languageModeRef.current,
         })
       );
     };
@@ -319,17 +450,36 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
       try {
         const msg = JSON.parse(event.data);
         if (msg.type === 'ready') {
-          setStatusText('Listening live (Sinhala + English)');
+          liveReadyRef.current = true;
+          liveLastEventAtRef.current = performance.now();
+          setStatusText(
+            languageModeRef.current === 'sinhala'
+              ? 'Listening live (සිංහල Only)'
+              : 'Listening live (Sinhala + English)'
+          );
         } else if (msg.type === 'interim') {
-          const cleanInterim = normalizeSinhalaText(msg.text || '');
+          liveLastEventAtRef.current = performance.now();
+          liveFirstVoiceAtRef.current = 0;
+          pcmBufferRef.current = [];
+          chunkPeakRmsRef.current = 0;
+          const cleanInterim = sanitizeLiveSinhalaTranscript(msg.text || '');
           if (cleanInterim.trim()) markSpeechOnset(0.18);
+          interimTextRef.current = cleanInterim;
           setInterimText(cleanInterim);
         } else if (msg.type === 'final') {
+          liveLastEventAtRef.current = performance.now();
+          liveFirstVoiceAtRef.current = 0;
+          pcmBufferRef.current = [];
+          chunkPeakRmsRef.current = 0;
+          interimTextRef.current = '';
           setInterimText('');
-          appendFinalSegment(normalizeSinhalaText(msg.text || ''), 'gemini-live');
-        } else if (msg.type === 'error') {
-          setErrorMsg(msg.message || 'Live transcription error');
-          stopAllCapture();
+          appendFinalSegment(msg.text || '', 'gemini-live');
+        } else if (msg.type === 'error' || msg.type === 'closed') {
+          if (recordingFlagRef.current) {
+            switchLiveToChunkFallback(
+              msg.type === 'error' ? 'Live fallback active' : 'reconnected via Precision'
+            );
+          }
         }
       } catch {
         // ignore parse errors
@@ -337,98 +487,71 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
     };
 
     ws.onerror = () => {
-      setErrorMsg('WebSocket connection to live transcription server failed.');
-      stopAllCapture();
-    };
-
-    const processor = audioCtx.createScriptProcessor(4096, 1, 1);
-    processorRef.current = processor;
-    source.connect(processor);
-    processor.connect(audioCtx.destination);
-
-    processor.onaudioprocess = (ev) => {
-      if (!recordingFlagRef.current) return;
-      const input = ev.inputBuffer.getChannelData(0);
-      const rmsLvl = computeRmsLevel(input);
-      setMicLevel(rmsLvl);
-      if (rmsLvl > 0.08) {
-        markSpeechOnset(0.05);
-      }
-      if (ws.readyState === WebSocket.OPEN) {
-        const pcm16k = downsampleTo16kPCM(input, audioCtx.sampleRate, 16000);
-        const b64 = int16ToBase64(pcm16k);
-        ws.send(JSON.stringify({ audio: b64 }));
+      if (recordingFlagRef.current) {
+        switchLiveToChunkFallback('Live WS unavailable');
       }
     };
+
+    ws.onclose = () => {
+      if (recordingFlagRef.current && activeEngineRef.current === 'gemini-live') {
+        switchLiveToChunkFallback('stream ended');
+      }
+    };
+
+    await setupAudioPipeline(stream, (pcm16k, rmsLvl) => {
+      pcmBufferRef.current.push(pcm16k);
+      if (rmsLvl > chunkPeakRmsRef.current) {
+        chunkPeakRmsRef.current = rmsLvl;
+      }
+      // Cap rolling backup buffer at ~6 seconds
+      if (pcmBufferRef.current.length > 28) {
+        pcmBufferRef.current.shift();
+      }
+
+      if (activeEngineRef.current === 'gemini-live') {
+        if (rmsLvl > 0.025 && liveFirstVoiceAtRef.current === 0) {
+          liveFirstVoiceAtRef.current = performance.now();
+        }
+        // If user has been speaking clearly for > 4s and Live WS gave no Sinhala output, auto-switch to Precision WAV
+        if (
+          liveFirstVoiceAtRef.current > 0 &&
+          performance.now() - liveFirstVoiceAtRef.current > 4000 &&
+          performance.now() - liveLastEventAtRef.current > 4000
+        ) {
+          switchLiveToChunkFallback('no live output');
+          return;
+        }
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ audio: int16ToBase64(pcm16k) }));
+        }
+      }
+    });
   };
 
   const startGeminiChunked = async (stream: MediaStream) => {
-    setStatusText('Recording 3s audio chunks...');
-    await setupAudioVisualizer(stream);
+    activeEngineRef.current = 'gemini-chunk';
+    pcmBufferRef.current = [];
+    chunkPeakRmsRef.current = 0;
+    setStatusText('Listening (Sinhala Precision 3s)...');
 
-    const supportedMime =
-      ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find((m) =>
-        MediaRecorder.isTypeSupported(m)
-      ) || '';
+    await setupAudioPipeline(stream, (pcm16k, rmsLvl) => {
+      pcmBufferRef.current.push(pcm16k);
+      if (rmsLvl > chunkPeakRmsRef.current) {
+        chunkPeakRmsRef.current = rmsLvl;
+      }
+      if (pcmBufferRef.current.length > 40) {
+        pcmBufferRef.current.shift();
+      }
+    });
 
-    const recordOneSlice = () => {
-      if (!recordingFlagRef.current || !streamRef.current) return;
-      const rec = supportedMime
-        ? new MediaRecorder(streamRef.current, { mimeType: supportedMime })
-        : new MediaRecorder(streamRef.current);
-      mediaRecRef.current = rec;
-      const chunks: BlobPart[] = [];
-
-      rec.ondataavailable = (e) => {
-        if (e.data.size > 0) chunks.push(e.data);
-      };
-
-      rec.onstop = async () => {
-        if (!chunks.length) return;
-        const mime = rec.mimeType || 'audio/webm';
-        const blob = new Blob(chunks, { type: mime });
-        if (blob.size < 800) return;
-
-        try {
-          setInterimText('Transcribing chunk...');
-          const buf = await blob.arrayBuffer();
-          const resp = await fetch('/api/transcribe-chunk', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/octet-stream',
-              'x-mime-type': mime.split(';')[0],
-              'x-language-mode': languageModeRef.current,
-              ...buildProviderRequestHeaders(aiSettingsRef.current, 'transcription'),
-            },
-            body: buf,
-          });
-          const data = await safeParseJsonResponse<{ text?: string; translation?: string }>(resp);
-          setInterimText('');
-          if (data.text) {
-            appendFinalSegment(data.text, 'gemini-chunk', data.translation);
-          }
-        } catch (err) {
-          setInterimText('');
-          setErrorMsg(
-            err instanceof Error ? err.message : 'Chunk transcription failed'
-          );
-          stopAllCapture();
-        }
-      };
-
-      rec.start();
-      window.setTimeout(() => {
-        if (rec.state === 'recording') {
-          rec.stop();
-        }
-      }, 3200);
-    };
-
-    recordOneSlice();
-    chunkTimerRef.current = window.setInterval(recordOneSlice, 3300);
+    chunkTimerRef.current = window.setInterval(() => {
+      if (!recordingFlagRef.current) return;
+      void flushBufferedWavChunk(false);
+    }, 2600);
   };
 
   const startBrowserSpeech = async (stream: MediaStream) => {
+    activeEngineRef.current = 'browser-speech';
     const win = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionInstance;
       webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
@@ -436,11 +559,13 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
     const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
     if (!SpeechRec) {
       throw new Error(
-        'Browser Speech Recognition (si-LK) is not supported on this browser. Switch to Gemini Live AI or Gemini Precision.'
+        'Browser Speech Recognition (si-LK) is not supported on this browser. Use Gemini Live or Precision 3s.'
       );
     }
 
-    await setupAudioVisualizer(stream);
+    await setupAudioPipeline(stream, (_pcm, rmsLvl) => {
+      setMicLevel(rmsLvl);
+    });
     setStatusText('Listening via Browser Speech (si-LK)...');
 
     const rec = new SpeechRec();
@@ -453,7 +578,7 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const res = event.results[i];
-        const transcript = normalizeSinhalaText(res[0].transcript);
+        const transcript = sanitizeLiveSinhalaTranscript(res[0].transcript);
         if (res.isFinal) {
           appendFinalSegment(transcript, 'browser-speech');
         } else {
@@ -461,7 +586,9 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
           interim += transcript;
         }
       }
-      setInterimText(normalizeSinhalaText(interim));
+      const cleanInterim = sanitizeLiveSinhalaTranscript(interim);
+      interimTextRef.current = cleanInterim;
+      setInterimText(cleanInterim);
     };
 
     rec.onerror = (ev) => {
@@ -560,7 +687,10 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
       return;
     }
     const lines = detectCyanRiseEmphasis(segmentsToCaptionLines(segments, 4), 'balanced');
-    onSendToEditor(lines, `Live Sinhala · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
+    onSendToEditor(
+      lines,
+      `Live Sinhala · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+    );
   };
 
   const startEditSegment = (seg: TranscriptSegment) => {
@@ -570,7 +700,7 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
   };
 
   const saveEditSegment = (id: string, nextText?: string) => {
-    const finalTxt = normalizeSinhalaText(nextText ?? editingValue).trim();
+    const finalTxt = sanitizeLiveSinhalaTranscript(nextText ?? editingValue).trim();
     if (finalTxt) {
       setSegments((prev) =>
         prev.map((s) => (s.id === id ? { ...s, text: finalTxt } : s))
@@ -583,6 +713,8 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
     (acc, s) => acc + s.text.trim().split(/\s+/).filter(Boolean).length,
     0
   );
+  const latestCaptionPreview =
+    interimText || (segments.length > 0 ? segments[segments.length - 1].text : '');
 
   return (
     <main className="flex-1 max-w-6xl mx-auto w-full px-4 sm:px-6 py-8 sm:py-10 space-y-6">
@@ -704,57 +836,77 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
         </div>
 
         {/* Live Microphone Deck */}
-        <div className="rounded-2xl bg-black/60 border border-white/10 p-4 sm:p-5 flex flex-col sm:flex-row items-center gap-4">
-          <button
-            type="button"
-            onClick={handleToggleRecording}
-            data-testid="live-mic-toggle"
-            className={`w-full sm:w-auto px-6 py-3.5 rounded-full font-bold text-sm flex items-center justify-center gap-2.5 transition min-h-[48px] shrink-0 ${
-              isRecording
-                ? 'bg-red-500 text-white hover:bg-red-600'
-                : 'bg-[#c8f53b] text-black hover:brightness-105 lime-glow'
-            }`}
-          >
-            {isRecording ? (
-              <>
-                <Square className="w-4 h-4 fill-current" />
-                <span>Stop listening</span>
-              </>
-            ) : (
-              <>
-                <Mic className="w-4 h-4" />
-                <span>Start microphone</span>
-              </>
-            )}
-          </button>
+        <div className="rounded-2xl bg-black/60 border border-white/10 p-4 sm:p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row items-center gap-4">
+            <button
+              type="button"
+              onClick={handleToggleRecording}
+              data-testid="live-mic-toggle"
+              className={`w-full sm:w-auto px-6 py-3.5 rounded-full font-bold text-sm flex items-center justify-center gap-2.5 transition min-h-[48px] shrink-0 ${
+                isRecording
+                  ? 'bg-red-500 text-white hover:bg-red-600'
+                  : 'bg-[#c8f53b] text-black hover:brightness-105 lime-glow'
+              }`}
+            >
+              {isRecording ? (
+                <>
+                  <Square className="w-4 h-4 fill-current" />
+                  <span>Stop listening</span>
+                </>
+              ) : (
+                <>
+                  <Mic className="w-4 h-4" />
+                  <span>Start microphone</span>
+                </>
+              )}
+            </button>
 
-          <div className="flex-1 w-full flex flex-col gap-2">
-            <div className="flex items-center justify-between text-xs">
-              <div className="flex items-center gap-2">
-                {isRecording && (
-                  <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-                )}
-                <span className="font-medium text-zinc-200">{statusText}</span>
+            <div className="flex-1 w-full flex flex-col gap-2">
+              <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2">
+                  {isRecording && (
+                    <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+                  )}
+                  <span className="font-medium text-zinc-200">{statusText}</span>
+                </div>
+                <span className="font-mono tabular-nums text-[#c8f53b]">
+                  {formatTime(elapsedSec)}
+                </span>
               </div>
-              <span className="font-mono tabular-nums text-[#c8f53b]">
-                {formatTime(elapsedSec)}
-              </span>
-            </div>
 
-            <canvas
-              ref={waveCanvasRef}
-              width={600}
-              height={52}
-              className="w-full h-12 rounded-lg border border-white/10 bg-[#08080a]"
-            />
+              <canvas
+                ref={waveCanvasRef}
+                width={600}
+                height={52}
+                className="w-full h-12 rounded-lg border border-white/10 bg-[#08080a]"
+              />
 
-            <div className="flex items-center justify-between text-[11px] text-zinc-400">
-              <span>Input level: {Math.round(micLevel * 100)}%</span>
-              <span className="tabular-nums">
-                {segments.length} segments · {totalWords} words
-              </span>
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span>Input level: {Math.round(micLevel * 100)}%</span>
+                <span className="tabular-nums">
+                  {segments.length} segments · {totalWords} words
+                </span>
+              </div>
             </div>
           </div>
+
+          {/* Immediate Real-Time Caption Stage */}
+          {(isRecording || latestCaptionPreview) && (
+            <div
+              data-testid="live-caption-stage"
+              className="rounded-xl bg-zinc-950/90 border border-[#c8f53b]/35 px-4 py-3.5 min-h-[58px] flex items-center justify-center text-center"
+            >
+              {latestCaptionPreview ? (
+                <p className="sinhala-text text-lg sm:text-xl font-bold text-[#c8f53b] leading-relaxed">
+                  {latestCaptionPreview}
+                </p>
+              ) : (
+                <p className="text-xs sm:text-sm text-zinc-400">
+                  Speak Sinhala into your microphone — live captions appear here...
+                </p>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Error Display */}
@@ -810,6 +962,7 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
               type="button"
               onClick={() => {
                 setSegments([]);
+                interimTextRef.current = '';
                 setInterimText('');
               }}
               disabled={!segments.length}

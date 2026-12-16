@@ -275,6 +275,15 @@ export interface StudioTrackPrefs {
   musicMuted: boolean;
 }
 
+export interface VideoClip {
+  id: string;
+  start: number;
+  end: number;
+  sourceStart: number;
+  sourceEnd: number;
+  muted?: boolean;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -284,6 +293,7 @@ export interface Project {
   style: ProjectStyle;
   lines: CaptionLine[];
   layers: CaptionLayer[];
+  videoClips?: VideoClip[];
   videoEffects?: VideoEffect[];
   lineOverrides?: Record<string, Partial<ProjectStyle>>;
   wordOverrides?: Record<string, Partial<ProjectStyle>>;

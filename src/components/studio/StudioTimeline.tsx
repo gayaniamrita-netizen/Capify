@@ -29,12 +29,16 @@ import {
   resolveActiveWordIndexInLine,
 } from '../../utils/captions';
 import { getVideoEffectDef } from '../../utils/studioEffects';
-import { computeTimelineSeekSeconds } from '../../utils/timelineHelpers';
+import {
+  computeTimelineSeekSeconds,
+  normalizeVideoClips,
+} from '../../utils/timelineHelpers';
 import { isVideoMimeOrName } from '../../utils/mediaSlots';
 import type {
   CaptionLine,
   Project,
   StudioTrackPrefs,
+  VideoClip,
   VideoEffectType,
 } from '../../types/capify';
 
@@ -43,6 +47,7 @@ interface StudioTimelineProps {
   duration: number;
   currentTime: number;
   selectedLineId: string;
+  selectedVideoClipId?: string | null;
   snapEnabled: boolean;
   timelineZoom: number;
   canUndo: boolean;
@@ -58,6 +63,8 @@ interface StudioTimelineProps {
   onAddLine: () => void;
   onSplitSelected: () => void;
   onSplitLineAtTime: (lineId: string, time: number) => void;
+  onSplitVideoClipAtTime: (clipId: string | null, time: number) => void;
+  onSelectVideoClip: (clipId: string | null) => void;
   onJoinSelected: () => void;
   onCopySelected: () => void;
   onDeleteSelected: () => void;
@@ -79,6 +86,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
   duration,
   currentTime,
   selectedLineId,
+  selectedVideoClipId = null,
   snapEnabled,
   timelineZoom,
   canUndo,
@@ -94,6 +102,8 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
   onAddLine,
   onSplitSelected,
   onSplitLineAtTime,
+  onSplitVideoClipAtTime,
+  onSelectVideoClip,
   onJoinSelected,
   onCopySelected,
   onDeleteSelected,
@@ -232,6 +242,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
 
   const waveformCount = Math.max(80, Math.floor(totalW / 6));
   const filmstripThumb = videoThumbnailUrl || (!hasAudioTrack ? SITE_MEDIA.heroKitchen.webp : undefined);
+  const videoClips: VideoClip[] = normalizeVideoClips(project.videoClips, duration);
   const activeLineIdx = findActiveCaptionLineIndex(project.lines, currentTime);
   const activeWordIdxInLine =
     activeLineIdx >= 0
@@ -267,7 +278,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
           <button
             type="button"
             onClick={onAddLine}
-            className="px-2 py-1 rounded hover:bg-white/10 text-xs font-medium text-zinc-200 flex items-center gap-1"
+            className="px-2 py-1 rounded hover:bg-white/10 text-xs font-medium text-zinc-200 flex items-center gap-1 whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Line</span>
@@ -275,22 +286,28 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
           <button
             type="button"
             onClick={onSplitSelected}
-            className="px-2 py-1 rounded hover:bg-white/10 text-xs font-medium text-zinc-200 flex items-center gap-1"
+            data-testid="timeline-split-selected-btn"
+            title={
+              selectedVideoClipId
+                ? 'Split selected video clip at playhead'
+                : 'Split selected caption or video clip at playhead'
+            }
+            className="px-2 py-1 rounded hover:bg-white/10 text-xs font-medium text-zinc-200 flex items-center gap-1 whitespace-nowrap shrink-0"
           >
             <Scissors className="w-3 h-3" />
-            <span>Split</span>
+            <span>{selectedVideoClipId ? 'Split Video' : 'Split'}</span>
           </button>
           <button
             type="button"
             onClick={onJoinSelected}
-            className="px-2 py-1 rounded hover:bg-white/10 text-xs font-medium text-zinc-200"
+            className="px-2 py-1 rounded hover:bg-white/10 text-xs font-medium text-zinc-200 whitespace-nowrap shrink-0"
           >
             Join
           </button>
           <button
             type="button"
             onClick={onCopySelected}
-            className="px-2 py-1 rounded hover:bg-white/10 text-xs font-medium text-zinc-200 flex items-center gap-1"
+            className="px-2 py-1 rounded hover:bg-white/10 text-xs font-medium text-zinc-200 flex items-center gap-1 whitespace-nowrap shrink-0"
           >
             <Copy className="w-3 h-3" />
             <span>Copy</span>
@@ -300,17 +317,17 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
             onClick={onDeleteSelected}
             aria-label="Delete selected line"
             title="Delete selected line"
-            className="p-1.5 rounded hover:bg-red-500/20 text-zinc-300 hover:text-red-300"
+            className="p-1.5 rounded hover:bg-red-500/20 text-zinc-300 hover:text-red-300 shrink-0"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
 
-          <div className="w-px h-4 bg-white/10 mx-1" />
+          <div className="w-px h-4 bg-white/10 mx-1 shrink-0" />
 
           <button
             type="button"
             onClick={onToggleSnap}
-            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition ${
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition whitespace-nowrap shrink-0 ${
               snapEnabled
                 ? 'bg-white/15 text-white border border-white/15'
                 : 'bg-white/5 text-zinc-400'
@@ -324,7 +341,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
             type="button"
             onClick={() => setCursorTool('select')}
             aria-label="Pointer select tool"
-            className={`p-1.5 rounded transition ${
+            className={`p-1.5 rounded transition shrink-0 ${
               cursorTool === 'select'
                 ? 'bg-white/15 text-white'
                 : 'text-zinc-400 hover:text-white'
@@ -335,7 +352,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
           <button
             type="button"
             onClick={() => setCursorTool((t) => (t === 'cut' ? 'select' : 'cut'))}
-            className={`px-2 py-1 rounded text-[11px] font-medium flex items-center gap-1 transition ${
+            className={`px-2 py-1 rounded text-[11px] font-medium flex items-center gap-1 transition whitespace-nowrap shrink-0 ${
               cursorTool === 'cut'
                 ? 'bg-[#c8f53b] text-black font-bold'
                 : 'text-zinc-300 hover:bg-white/10'
@@ -390,6 +407,18 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
               <span>Video</span>
             </span>
             <div className="flex items-center gap-1 shrink-0">
+              {(hasVideoTrack || !hasAudioTrack) && (
+                <button
+                  type="button"
+                  data-testid="timeline-split-video-btn"
+                  aria-label="Split video at playhead"
+                  title="Split video clip at playhead"
+                  onClick={() => onSplitVideoClipAtTime(selectedVideoClipId, currentTime)}
+                  className="p-0.5 rounded bg-white/10 hover:bg-[#c8f53b] text-zinc-200 hover:text-black transition"
+                >
+                  <Scissors className="w-3 h-3" />
+                </button>
+              )}
               <label
                 title={hasVideoTrack ? 'Replace video on timeline' : 'Add video to timeline'}
                 aria-label={hasVideoTrack ? 'Replace video on timeline' : 'Add video to timeline'}
@@ -589,7 +618,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
               ))}
             </div>
 
-            {/* 1. Video Filmstrip Row (supports adding or dropping a video later while keeping audio) */}
+            {/* 1. Video Filmstrip Row (supports splitting into clips or dropping video later) */}
             <div
               data-testid="timeline-video-track"
               onDragOver={(e) => {
@@ -599,9 +628,11 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
               onDragLeave={() => setIsDragOverVideo(false)}
               onDrop={handleVideoDrop}
               onPointerDown={startScrub}
-              className={`h-7 border-b border-white/5 relative flex items-center overflow-hidden cursor-ew-resize touch-none transition ${
-                isDragOverVideo ? 'bg-[#c8f53b]/15' : ''
-              } ${prefs.videoVisible ? 'opacity-100' : 'opacity-35'}`}
+              className={`h-7 border-b border-white/5 relative flex items-center overflow-hidden touch-none transition ${
+                cursorTool === 'cut' ? 'cursor-crosshair' : 'cursor-ew-resize'
+              } ${isDragOverVideo ? 'bg-[#c8f53b]/15' : ''} ${
+                prefs.videoVisible ? 'opacity-100' : 'opacity-35'
+              }`}
             >
               {!hasVideoTrack && hasAudioTrack ? (
                 <div
@@ -633,31 +664,72 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                 </div>
               ) : (
                 <div
-                  className="h-5 rounded-md border border-white/10 overflow-hidden flex items-center relative pointer-events-none bg-zinc-900/70"
+                  className="relative h-5"
                   style={{ width: Math.max(120, duration * pxPerSec) }}
                 >
-                  {filmstripThumb ? (
-                    Array.from({
-                      length: Math.max(8, Math.ceil((duration * pxPerSec) / 38)),
-                    }).map((_, idx) => (
-                      <img
-                        key={idx}
-                        src={filmstripThumb}
-                        alt=""
-                        loading="lazy"
-                        className="w-10 h-full object-cover border-r border-black/40 shrink-0 opacity-80"
-                      />
-                    ))
-                  ) : (
-                    <span className="px-2 text-[10px] text-zinc-300 truncate">
-                      Video · {videoFileName || 'Attached video'}
-                    </span>
-                  )}
-                  {videoFileName && (
-                    <span className="absolute left-1.5 top-0.5 px-1.5 rounded bg-black/75 text-[9px] font-medium text-white truncate max-w-[180px]">
-                      {videoFileName}
-                    </span>
-                  )}
+                  {videoClips.map((clip, clipIdx) => {
+                    const left = clip.start * pxPerSec;
+                    const width = Math.max(24, (clip.end - clip.start) * pxPerSec);
+                    const isClipSelected = selectedVideoClipId === clip.id;
+                    const thumbCount = Math.max(1, Math.ceil(width / 38));
+                    return (
+                      <div
+                        key={clip.id}
+                        role="button"
+                        tabIndex={0}
+                        data-testid="timeline-video-clip"
+                        aria-label={`Video clip ${clipIdx + 1}`}
+                        onPointerDown={(ev) => ev.stopPropagation()}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          const container = tracksAreaRef.current;
+                          const clickTime =
+                            container && ev.clientX > 0
+                              ? computeTimelineSeekSeconds(
+                                  ev.clientX,
+                                  container.getBoundingClientRect().left,
+                                  pxPerSec,
+                                  duration,
+                                  0
+                                )
+                              : currentTime;
+                          onSelectVideoClip(clip.id);
+                          if (cursorTool === 'cut') {
+                            onSplitVideoClipAtTime(clip.id, clickTime);
+                          } else {
+                            onSeekTo(clickTime);
+                          }
+                        }}
+                        style={{ left, width }}
+                        className={`absolute top-0 bottom-0 rounded-md overflow-hidden flex items-center bg-zinc-900/80 transition ${
+                          isClipSelected
+                            ? 'border-2 border-[#c8f53b] ring-1 ring-[#c8f53b]/40 z-10'
+                            : 'border border-white/20 hover:border-white/50'
+                        } ${cursorTool === 'cut' ? 'cursor-crosshair' : 'cursor-pointer'}`}
+                      >
+                        {filmstripThumb ? (
+                          Array.from({ length: thumbCount }).map((_, idx) => (
+                            <img
+                              key={idx}
+                              src={filmstripThumb}
+                              alt=""
+                              loading="lazy"
+                              className="w-10 h-full object-cover border-r border-black/40 shrink-0 opacity-80 pointer-events-none"
+                            />
+                          ))
+                        ) : (
+                          <span className="px-2 text-[10px] text-zinc-300 truncate pointer-events-none">
+                            Clip {clipIdx + 1} · {videoFileName || 'Attached video'}
+                          </span>
+                        )}
+                        <span className="absolute left-1 top-0.5 px-1 rounded bg-black/75 text-[9px] font-medium text-white truncate max-w-[140px] pointer-events-none">
+                          {videoClips.length > 1
+                            ? `Clip ${clipIdx + 1}`
+                            : videoFileName || 'Video'}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -810,6 +882,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                     type="button"
                     onPointerDown={(ev) => ev.stopPropagation()}
                     onClick={(ev) => {
+                      onSelectVideoClip(null);
                       onSelectLine(l.id);
                       if (cursorTool === 'cut') {
                         const container = tracksAreaRef.current;

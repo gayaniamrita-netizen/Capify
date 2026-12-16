@@ -139,3 +139,55 @@ export function formatExportSeconds(sec: number): string {
   const rem = safe % 60;
   return `${String(mins).padStart(2, '0')}:${rem < 10 ? '0' : ''}${rem.toFixed(1)}`;
 }
+
+export type ExportVideoFormat = 'mp4' | 'webm';
+
+export interface RecorderFormatPlan {
+  mimeType: string;
+  needsServerMp4Transcode: boolean;
+  outputExt: ExportVideoFormat;
+}
+
+export function selectRecorderMimeType(
+  preferredFormat: ExportVideoFormat,
+  hasAudioTrack: boolean,
+  isTypeSupported: (mime: string) => boolean
+): RecorderFormatPlan {
+  const mp4Candidates = hasAudioTrack
+    ? [
+        'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+        'video/mp4;codecs=avc1,mp4a.40.2',
+        'video/mp4;codecs=h264,aac',
+        'video/mp4',
+      ]
+    : ['video/mp4;codecs=avc1.42E01E', 'video/mp4;codecs=h264', 'video/mp4'];
+
+  const webmCandidates = hasAudioTrack
+    ? ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+    : ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+
+  if (preferredFormat === 'mp4') {
+    const nativeMp4 = mp4Candidates.find((m) => isTypeSupported(m));
+    if (nativeMp4) {
+      return {
+        mimeType: nativeMp4,
+        needsServerMp4Transcode: false,
+        outputExt: 'mp4',
+      };
+    }
+    const webmMime = webmCandidates.find((m) => isTypeSupported(m)) || '';
+    return {
+      mimeType: webmMime,
+      needsServerMp4Transcode: true,
+      outputExt: 'mp4',
+    };
+  }
+
+  const webmMime = webmCandidates.find((m) => isTypeSupported(m)) || '';
+  return {
+    mimeType: webmMime,
+    needsServerMp4Transcode: false,
+    outputExt: 'webm',
+  };
+}
+

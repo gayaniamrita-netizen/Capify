@@ -136,3 +136,20 @@ export function normalizeSinhalaWordTokens<
 
   return merged;
 }
+
+/**
+ * Cleans live streaming ASR output by normalizing Sinhala Unicode and removing
+ * occasional stray non-Sinhala Indic/Hangul/CJK script hallucinations when
+ * Sinhala speech was misdecoded into neighboring Unicode blocks.
+ */
+export function sanitizeLiveSinhalaTranscript(raw: string): string {
+  if (!raw) return '';
+  let text = raw
+    // Strip stray non-Sinhala Brahmic/Hangul/CJK blocks that Gemini Live sometimes emits on Sinhala phonemes
+    .replace(/[\u0900-\u0D7F\u0E00-\u0EFF\uAC00-\uD7AF\u3040-\u30FF\u4E00-\u9FFF]+/g, ' ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+  text = normalizeSinhalaText(text);
+  return text.replace(/[ \t]{2,}/g, ' ').trim();
+}
+

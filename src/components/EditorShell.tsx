@@ -120,6 +120,7 @@ import {
 import { CustomStyleBuilderModal } from './studio/CustomStyleBuilderModal';
 import { StudioTimeline } from './studio/StudioTimeline';
 import { ProjectFilesPanel } from './studio/ProjectFilesPanel';
+import { EditorMicModal } from './studio/EditorMicModal';
 import { SITE_MEDIA } from '../constants/mediaAssets';
 import {
   computeSyncedVideoTime,
@@ -127,6 +128,12 @@ import {
   isAudioMimeOrName,
   resolveStoredMediaSlots,
 } from '../utils/mediaSlots';
+import {
+  deleteVideoClip,
+  resolveVideoSourceTimeForTimeline,
+  splitVideoClipAtTime,
+} from '../utils/timelineHelpers';
+import { mergeTranscriptLinesIntoProject } from '../utils/liveCaptureHelpers';
 import { loadProjectMedia, type ProjectMediaPreview } from '../utils/projectMediaStore';
 import type {
   AiProviderSettings,
@@ -142,6 +149,7 @@ import type {
   ProjectStyle,
   StudioTrackPrefs,
   ToolTabId,
+  VideoClip,
   VideoEffect,
   VideoEffectType,
 } from '../types/capify';
@@ -221,6 +229,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   const [selectedLineId, setSelectedLineId] = useState(
     project.lines[0]?.id || 'l1'
   );
+  const [selectedVideoClipId, setSelectedVideoClipId] = useState<string | null>(null);
   const [selectedWordKey, setSelectedWordKey] = useState<string | null>(null);
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [timelineZoom, setTimelineZoom] = useState(1);
@@ -244,6 +253,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   const [waveformBars, setWaveformBars] = useState<number[] | undefined>(undefined);
   const [showExport, setShowExport] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [showMicModal, setShowMicModal] = useState(false);
   const [savedCustomLooks, setSavedCustomLooks] = useState<CaptionLook[]>(() =>
     loadSavedCustomStyles()
   );
@@ -256,7 +266,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   const [analyzingVoice, setAnalyzingVoice] = useState(false);
   const [syncingTiming, setSyncingTiming] = useState(false);
 
-  const [history, setHistory] = useState<CaptionLine[][]>([project.lines]);
+  const [history, setHistory] = useState<
+    { lines: CaptionLine[]; videoClips?: VideoClip[] }[]
+  >([{ lines: project.lines, videoClips: project.videoClips }]);
   const [historyIdx, setHistoryIdx] = useState(0);
 
   const [popoverState, setPopoverState] = useState<{
@@ -447,11 +459,14 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       );
       setDuration(nextDuration);
       if (Number.isFinite(v.duration) && v.duration > 0) {
-        v.currentTime = computeSyncedVideoTime(
+        const resolved = resolveVideoSourceTimeForTimeline(
+          projectRef.current.videoClips,
+          nextDuration,
           timeRef.current,
           v.duration,
           Boolean(audioUrl)
         );
+        v.currentTime = resolved.sourceTime;
       }
       redraw();
     };
@@ -579,13 +594,33 @@ export const EditorShell: React.FC<EditorShellProps> = ({
 
       if (audioUrl && a && !a.paused && !a.ended) {
         nextTime = a.currentTime;
-      } else if (videoUrl && v && !v.paused && !v.ended) {
+      } else if (
+        videoUrl &&
+        v &&
+        !v.paused &&
+        !v.ended &&
+        !(projectRef.current.videoClips && projectRef.current.videoClips.length > 1)
+      ) {
         nextTime = v.currentTime;
       }
 
-      if (audioUrl && videoUrl && v && Number.isFinite(v.duration) && v.duration > 0.25 && v.ended && nextTime < duration - 0.1) {
-        v.currentTime = computeSyncedVideoTime(nextTime, v.duration, true);
-        v.play().catch(() => {});
+      if (videoUrl && v && Number.isFinite(v.duration) && v.duration > 0.25) {
+        const clips = projectRef.current.videoClips;
+        if (clips && clips.length > 0) {
+          const clipPos = resolveVideoSourceTimeForTimeline(
+            clips,
+            duration,
+            nextTime,
+            v.duration,
+            Boolean(audioUrl)
+          );
+          if (clipPos.inClip && Math.abs(v.currentTime - clipPos.sourceTime) > 0.25) {
+            v.currentTime = clipPos.sourceTime;
+          }
+        } else if (audioUrl && v.ended && nextTime < duration - 0.1) {
+          v.currentTime = computeSyncedVideoTime(nextTime, v.duration, true);
+          v.play().catch(() => {});
+        }
       }
 
       if (nextTime >= duration) {
@@ -637,28 +672,45 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     effectiveAudioMuted,
   ]);
 
-  const commitLines = (nextLines: CaptionLine[]) => {
+  const commitTimelineSnapshot = (
+    nextLines: CaptionLine[],
+    nextVideoClips: VideoClip[] | undefined = projectRef.current.videoClips
+  ) => {
     const nextHist = history.slice(0, historyIdx + 1);
-    nextHist.push(nextLines);
+    nextHist.push({ lines: nextLines, videoClips: nextVideoClips });
     setHistory(nextHist);
     setHistoryIdx(nextHist.length - 1);
-    const updatedLayers = [...(project.layers || [])];
+    const updatedLayers = [...(projectRef.current.layers || [])];
     if (updatedLayers[0]) {
       updatedLayers[0] = { ...updatedLayers[0], lines: nextLines };
     }
-    onUpdateProject({ ...project, lines: nextLines, layers: updatedLayers });
+    onUpdateProject({
+      ...projectRef.current,
+      lines: nextLines,
+      layers: updatedLayers,
+      videoClips: nextVideoClips,
+    });
+  };
+
+  const commitLines = (nextLines: CaptionLine[]) => {
+    commitTimelineSnapshot(nextLines, projectRef.current.videoClips);
   };
 
   const undo = () => {
     if (historyIdx > 0) {
       const nextIdx = historyIdx - 1;
-      const prevLines = history[nextIdx];
+      const snap = history[nextIdx];
       setHistoryIdx(nextIdx);
       const updatedLayers = [...(project.layers || [])];
       if (updatedLayers[0]) {
-        updatedLayers[0] = { ...updatedLayers[0], lines: prevLines };
+        updatedLayers[0] = { ...updatedLayers[0], lines: snap.lines };
       }
-      onUpdateProject({ ...project, lines: prevLines, layers: updatedLayers });
+      onUpdateProject({
+        ...project,
+        lines: snap.lines,
+        layers: updatedLayers,
+        videoClips: snap.videoClips,
+      });
       onToast('Undid last change');
     }
   };
@@ -666,13 +718,18 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   const redo = () => {
     if (historyIdx < history.length - 1) {
       const nextIdx = historyIdx + 1;
-      const nextLines = history[nextIdx];
+      const snap = history[nextIdx];
       setHistoryIdx(nextIdx);
       const updatedLayers = [...(project.layers || [])];
       if (updatedLayers[0]) {
-        updatedLayers[0] = { ...updatedLayers[0], lines: nextLines };
+        updatedLayers[0] = { ...updatedLayers[0], lines: snap.lines };
       }
-      onUpdateProject({ ...project, lines: nextLines, layers: updatedLayers });
+      onUpdateProject({
+        ...project,
+        lines: snap.lines,
+        layers: updatedLayers,
+        videoClips: snap.videoClips,
+      });
       onToast('Redid change');
     }
   };
@@ -685,11 +742,14 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       audioRef.current.currentTime = Math.min(clamped, audioRef.current.duration);
     }
     if (videoUrl && videoRef.current && Number.isFinite(videoRef.current.duration)) {
-      videoRef.current.currentTime = computeSyncedVideoTime(
+      const resolved = resolveVideoSourceTimeForTimeline(
+        projectRef.current.videoClips,
+        duration,
         clamped,
         videoRef.current.duration,
         Boolean(audioUrl)
       );
+      videoRef.current.currentTime = resolved.sourceTime;
     }
   };
 
@@ -725,11 +785,14 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         v.muted = muteVideo;
         v.volume = muteVideo ? 0 : volume;
         if (Number.isFinite(v.duration) && v.duration > 0) {
-          v.currentTime = computeSyncedVideoTime(
+          const resolved = resolveVideoSourceTimeForTimeline(
+            projectRef.current.videoClips,
+            duration,
             targetTime,
             v.duration,
             Boolean(audioUrl)
           );
+          v.currentTime = resolved.sourceTime;
         } else {
           v.currentTime = targetTime;
         }
@@ -1271,6 +1334,22 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     }
   };
 
+  const handleSplitVideoClipAtTime = (clipId: string | null, time: number) => {
+    const res = splitVideoClipAtTime(
+      projectRef.current.videoClips,
+      duration,
+      time,
+      clipId
+    );
+    if (!res.rightClipId) {
+      onToast('Move the playhead inside a video clip to split it', 'error');
+      return;
+    }
+    commitTimelineSnapshot(projectRef.current.lines, res.clips);
+    setSelectedVideoClipId(res.rightClipId);
+    onToast(`Split video into ${res.clips.length} clips at ${time.toFixed(1)}s`);
+  };
+
   const setAspectRatio = (ar: AspectRatio) => {
     onUpdateProject({ ...project, aspectRatio: ar });
   };
@@ -1421,9 +1500,20 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     const nextUrl = URL.createObjectURL(f);
     ownedVideoBlobUrlRef.current = nextUrl;
     setVideoUrl(nextUrl);
-    if (!project.trackPrefs?.videoVisible) {
-      handleUpdateTrackPrefs({ videoVisible: true });
-    }
+    setSelectedVideoClipId(null);
+    const nextPrefs = !projectRef.current.trackPrefs?.videoVisible
+      ? {
+          soundFxMuted: projectRef.current.trackPrefs?.soundFxMuted ?? false,
+          soundMuted: projectRef.current.trackPrefs?.soundMuted ?? false,
+          musicMuted: projectRef.current.trackPrefs?.musicMuted ?? false,
+          videoVisible: true,
+        }
+      : projectRef.current.trackPrefs;
+    onUpdateProject({
+      ...projectRef.current,
+      videoClips: undefined,
+      ...(nextPrefs ? { trackPrefs: nextPrefs } : {}),
+    });
     void onMediaAttached?.(project.id, f, 'video');
     onToast(
       audioUrl
@@ -1463,6 +1553,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       ownedVideoBlobUrlRef.current = null;
     }
     setVideoUrl(null);
+    setSelectedVideoClipId(null);
+    onUpdateProject({ ...projectRef.current, videoClips: undefined });
     void onMediaSlotRemoved?.(project.id, 'video');
     onToast('Removed video track from project');
   };
@@ -1963,7 +2055,12 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         }
       }}
       onAddLine={addNewLine}
-      onOpenLive={onOpenLive}
+      onOpenLive={() => {
+        setPlaying(false);
+        videoRef.current?.pause();
+        audioRef.current?.pause();
+        setShowMicModal(true);
+      }}
       onFixSinhala={() => void handleFixSinhalaCaptions()}
       fixingSinhala={fixingSinhala}
       fixSinhalaModel={resolveTaskGeminiModel(aiSettings, 'fixSinhala')}
@@ -1981,6 +2078,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       }}
       onOpenAiSettings={onOpenAiSettings}
       onClickWord={(lineId, wordIdx, rect) => {
+        setSelectedVideoClipId(null);
         setSelectedLineId(lineId);
         setSelectedWordKey(`${lineId}:${wordIdx}`);
         setPopoverState({ lineId, wordIdx, rect });
@@ -1994,6 +2092,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       duration={duration}
       currentTime={currentTime}
       selectedLineId={selectedLineId}
+      selectedVideoClipId={selectedVideoClipId}
       snapEnabled={snapEnabled}
       timelineZoom={timelineZoom}
       canUndo={historyIdx > 0}
@@ -2007,8 +2106,16 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       onUndo={undo}
       onRedo={redo}
       onAddLine={addNewLine}
-      onSplitSelected={() => handleSplitLineAtTime(selectedLineId, currentTime)}
+      onSplitSelected={() => {
+        if (selectedVideoClipId) {
+          handleSplitVideoClipAtTime(selectedVideoClipId, currentTime);
+        } else {
+          handleSplitLineAtTime(selectedLineId, currentTime);
+        }
+      }}
       onSplitLineAtTime={handleSplitLineAtTime}
+      onSplitVideoClipAtTime={handleSplitVideoClipAtTime}
+      onSelectVideoClip={setSelectedVideoClipId}
       onJoinSelected={() => {
         const next = joinWithNextLine(project.lines, selectedLineId);
         if (next.length < project.lines.length) {
@@ -2018,6 +2125,18 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       }}
       onCopySelected={handleCopySelectedLine}
       onDeleteSelected={() => {
+        if (selectedVideoClipId) {
+          const currentClips = project.videoClips || [];
+          if (currentClips.length <= 1) {
+            onToast('Split video into clips first or remove video track to delete', 'error');
+            return;
+          }
+          const remaining = deleteVideoClip(currentClips, duration, selectedVideoClipId);
+          commitTimelineSnapshot(project.lines, remaining);
+          setSelectedVideoClipId(remaining[0]?.id || null);
+          onToast('Deleted selected video clip');
+          return;
+        }
         if (project.lines.length <= 1) return;
         const next = project.lines.filter((l) => l.id !== selectedLineId);
         commitLines(next);
@@ -2028,6 +2147,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       onSeekTo={seekTo}
       onSelectLine={setSelectedLineId}
       onWordClick={(lineId, wordIdx, rect) => {
+        setSelectedVideoClipId(null);
         setSelectedLineId(lineId);
         setSelectedWordKey(`${lineId}:${wordIdx}`);
         setPopoverState({ lineId, wordIdx, rect });
@@ -2643,6 +2763,27 @@ export const EditorShell: React.FC<EditorShellProps> = ({
             handleCommitCustomStyleSchema(schema, true)
           }
           onCancel={handleCancelStyleBuilder}
+        />
+      )}
+
+      {/* Real-Time In-Editor Sinhala Mic Captions Modal */}
+      {showMicModal && (
+        <EditorMicModal
+          aiSettings={aiSettings}
+          currentTime={currentTime}
+          onInsertLines={(newLines) => {
+            const merged = mergeTranscriptLinesIntoProject(
+              projectRef.current.lines,
+              newLines,
+              currentTime
+            );
+            commitLines(merged);
+            setSelectedLineId(merged[merged.length - 1]?.id || selectedLineId);
+            setShowMicModal(false);
+            onToast(`Added ${newLines.length} live Sinhala caption line(s)`);
+          }}
+          onOpenFullLiveView={onOpenLive}
+          onClose={() => setShowMicModal(false)}
         />
       )}
 

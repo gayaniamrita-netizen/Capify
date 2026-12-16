@@ -1,5 +1,5 @@
 import { normalizeGeminiModelId } from '../../shared/aiProviders';
-import { normalizeSinhalaText } from '../../shared/sinhalaNormalizer';
+import { sanitizeLiveSinhalaTranscript } from '../../shared/sinhalaNormalizer';
 
 interface CFWebSocket extends WebSocket {
   accept?: () => void;
@@ -36,8 +36,21 @@ export async function onRequest(context: PagesWsContext): Promise<Response> {
   let upstreamWs: WebSocket | null = null;
   let closed = false;
   let readySent = false;
+  let pendingInterim = '';
 
-  const connectUpstream = async (overrideKey?: string, preferredLiveModel?: string) => {
+  const flushPendingInterim = () => {
+    const clean = sanitizeLiveSinhalaTranscript(pendingInterim);
+    pendingInterim = '';
+    if (clean && !closed) {
+      server.send(JSON.stringify({ type: 'final', text: clean }));
+    }
+  };
+
+  const connectUpstream = async (
+    overrideKey?: string,
+    preferredLiveModel?: string,
+    languageMode?: string
+  ) => {
     if (upstreamWs || closed) return;
     const key = (overrideKey || '').trim() || (env?.GEMINI_API_KEY || '').trim();
     if (!key) {
@@ -78,6 +91,9 @@ export async function onRequest(context: PagesWsContext): Promise<Response> {
         'gemini-3.5-transcribe-live'
       );
       const isDedicatedStt = selectedModel === 'gemini-3.5-transcribe-live';
+      const langMode =
+        languageMode === 'sinhala' || languageMode === 'translate' ? languageMode : 'mixed';
+      const languageCodes = langMode === 'sinhala' ? ['si-LK'] : ['si-LK', 'en-US'];
 
       ws.send(
         JSON.stringify({
@@ -86,14 +102,17 @@ export async function onRequest(context: PagesWsContext): Promise<Response> {
             generationConfig: {
               responseModalities: [isDedicatedStt ? 'TEXT' : 'AUDIO'],
             },
-            inputAudioTranscription: isDedicatedStt ? { languageCodes: [] } : {},
+            inputAudioTranscription: isDedicatedStt ? { languageCodes } : {},
             ...(isDedicatedStt
               ? {}
               : {
                   systemInstruction: {
                     parts: [
                       {
-                        text: 'You are a silent transcription listener. Never reply verbally; just listen.',
+                        text:
+                          langMode === 'sinhala'
+                            ? 'You are a silent Sri Lankan Sinhala speech listener. Expect Sinhala language spoken audio. Never speak back.'
+                            : 'You are a silent Sri Lankan Sinhala and English speech listener. Never speak back.',
                       },
                     ],
                   },
@@ -108,17 +127,22 @@ export async function onRequest(context: PagesWsContext): Promise<Response> {
           const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : '{}') as {
             setupComplete?: unknown;
             serverContent?: {
+              turnComplete?: boolean;
+              waitingForInput?: boolean;
               interimInputTranscription?: { text?: string };
               inputTranscription?: { text?: string };
             };
           };
           if (msg.setupComplete && !readySent) {
             readySent = true;
-            server.send(JSON.stringify({ type: 'ready' }));
+            server.send(JSON.stringify({ type: 'ready', model: selectedModel }));
           }
           if (msg.serverContent?.interimInputTranscription?.text) {
-            const clean = normalizeSinhalaText(msg.serverContent.interimInputTranscription.text);
+            const clean = sanitizeLiveSinhalaTranscript(
+              msg.serverContent.interimInputTranscription.text
+            );
             if (clean) {
+              pendingInterim = clean;
               server.send(
                 JSON.stringify({
                   type: 'interim',
@@ -128,7 +152,10 @@ export async function onRequest(context: PagesWsContext): Promise<Response> {
             }
           }
           if (msg.serverContent?.inputTranscription?.text) {
-            const clean = normalizeSinhalaText(msg.serverContent.inputTranscription.text);
+            const clean = sanitizeLiveSinhalaTranscript(
+              msg.serverContent.inputTranscription.text
+            );
+            pendingInterim = '';
             if (clean) {
               server.send(
                 JSON.stringify({
@@ -138,12 +165,16 @@ export async function onRequest(context: PagesWsContext): Promise<Response> {
               );
             }
           }
+          if (msg.serverContent?.turnComplete || msg.serverContent?.waitingForInput) {
+            flushPendingInterim();
+          }
         } catch {
           // ignore
         }
       });
 
       ws.addEventListener('close', () => {
+        flushPendingInterim();
         if (!closed) {
           server.send(JSON.stringify({ type: 'closed' }));
           server.close();
@@ -171,11 +202,16 @@ export async function onRequest(context: PagesWsContext): Promise<Response> {
         type?: string;
         apiKey?: string;
         model?: string;
+        languageMode?: string;
         audio?: string;
       };
       if (parsed.type === 'init') {
         clearTimeout(fallbackInit);
-        void connectUpstream(parsed.apiKey, parsed.model);
+        void connectUpstream(parsed.apiKey, parsed.model, parsed.languageMode);
+        return;
+      }
+      if (parsed.type === 'flush') {
+        flushPendingInterim();
         return;
       }
       if (parsed.audio && upstreamWs && readySent) {

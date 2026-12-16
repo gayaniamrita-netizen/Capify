@@ -1,7 +1,11 @@
 import 'dotenv/config';
 import express from 'express';
 import http from 'http';
+import fs from 'fs/promises';
+import os from 'os';
 import path from 'path';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, LiveServerMessage, Modality } from '@google/genai';
@@ -16,7 +20,9 @@ import {
   runTranslateCaptions,
   type ProviderRequestConfig,
 } from './shared/aiProviders';
-import { normalizeSinhalaText } from './shared/sinhalaNormalizer';
+import { sanitizeLiveSinhalaTranscript } from './shared/sinhalaNormalizer';
+
+const execFileAsync = promisify(execFile);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -93,6 +99,71 @@ function buildProviderConfig(req: express.Request): ProviderRequestConfig {
 }
 
 const app = express();
+app.post(
+  '/api/convert-mp4',
+  express.raw({
+    type: ['video/*', 'application/octet-stream'],
+    limit: '200mb',
+  }),
+  async (req, res) => {
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+      res.status(400).json({ error: 'Non-empty video payload is required.' });
+      return;
+    }
+
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'capify-mp4-'));
+    const inPath = path.join(tmpDir, 'input.webm');
+    const outPath = path.join(tmpDir, 'output.mp4');
+
+    try {
+      await fs.writeFile(inPath, req.body);
+      await execFileAsync(
+        'ffmpeg',
+        [
+          '-y',
+          '-i',
+          inPath,
+          '-map',
+          '0:v:0',
+          '-map',
+          '0:a?',
+          '-c:v',
+          'libx264',
+          '-preset',
+          'veryfast',
+          '-crf',
+          '20',
+          '-pix_fmt',
+          'yuv420p',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '192k',
+          '-movflags',
+          '+faststart',
+          outPath,
+        ],
+        { timeout: 120_000, maxBuffer: 2 * 1024 * 1024 }
+      );
+      const mp4Buffer = await fs.readFile(outPath);
+      res.setHeader('Content-Type', 'video/mp4');
+      res.setHeader('Content-Disposition', 'attachment; filename="capify_export.mp4"');
+      res.send(mp4Buffer);
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code;
+      const msg =
+        code === 'ENOENT'
+          ? 'Server MP4 encoder (ffmpeg) is not installed.'
+          : err instanceof Error
+            ? `MP4 conversion failed: ${err.message}`
+            : 'MP4 conversion failed.';
+      res.status(code === 'ENOENT' ? 503 : 500).json({ error: msg });
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+);
+
 app.use(
   express.raw({
     type: ['audio/*', 'video/*', 'application/octet-stream'],
@@ -250,9 +321,24 @@ const wss = new WebSocketServer({ server, path: '/ws/live-transcribe' });
 wss.on('connection', async (clientWs) => {
   type LiveSession = Awaited<ReturnType<GoogleGenAI['live']['connect']>>;
   let session: LiveSession | null = null;
+  let setupComplete = false;
   let connecting = false;
   let closed = false;
+  let pendingInterim = '';
   const bufferedAudio: string[] = [];
+
+  const flushPendingInterim = () => {
+    const clean = sanitizeLiveSinhalaTranscript(pendingInterim);
+    pendingInterim = '';
+    if (clean && !closed && clientWs.readyState === WebSocket.OPEN) {
+      clientWs.send(
+        JSON.stringify({
+          type: 'final',
+          text: clean,
+        })
+      );
+    }
+  };
 
   const connectLive = async (
     client: GoogleGenAI,
@@ -261,6 +347,32 @@ wss.on('connection', async (clientWs) => {
   ) => {
     return await new Promise<LiveSession>((resolve, reject) => {
       let opened = false;
+      let settled = false;
+      let resolvedSession: LiveSession | null = null;
+      let readyDone = false;
+
+      const tryResolveReady = () => {
+        if (!settled && readyDone && resolvedSession) {
+          settled = true;
+          resolve(resolvedSession);
+        }
+      };
+
+      const failBeforeReady = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        reject(err instanceof Error ? err : new Error(String(err || 'Live setup failed')));
+      };
+
+      const setupTimeout = setTimeout(() => {
+        if (!readyDone) {
+          try {
+            resolvedSession?.close();
+          } catch {}
+          failBeforeReady(new Error(`Live model ${model} setup timed out`));
+        }
+      }, 6500);
+
       client.live
         .connect({
           model,
@@ -268,12 +380,17 @@ wss.on('connection', async (clientWs) => {
           callbacks: {
             onopen: () => {
               opened = true;
-              if (!closed && clientWs.readyState === WebSocket.OPEN) {
-                clientWs.send(JSON.stringify({ type: 'ready' }));
-              }
             },
             onmessage: (message: LiveServerMessage) => {
-              if (closed || clientWs.readyState !== WebSocket.OPEN) return;
+              if (closed) return;
+              if (message.setupComplete && !readyDone) {
+                readyDone = true;
+                clearTimeout(setupTimeout);
+                tryResolveReady();
+                return;
+              }
+              if (clientWs.readyState !== WebSocket.OPEN) return;
+
               const content = message.serverContent as
                 | (LiveServerMessage['serverContent'] & {
                     interimInputTranscription?: { text?: string };
@@ -281,8 +398,11 @@ wss.on('connection', async (clientWs) => {
                 | undefined;
 
               if (content?.interimInputTranscription?.text) {
-                const clean = normalizeSinhalaText(content.interimInputTranscription.text);
+                const clean = sanitizeLiveSinhalaTranscript(
+                  content.interimInputTranscription.text
+                );
                 if (clean) {
+                  pendingInterim = clean;
                   clientWs.send(
                     JSON.stringify({
                       type: 'interim',
@@ -291,8 +411,12 @@ wss.on('connection', async (clientWs) => {
                   );
                 }
               }
+
               if (content?.inputTranscription?.text) {
-                const clean = normalizeSinhalaText(content.inputTranscription.text);
+                const clean = sanitizeLiveSinhalaTranscript(
+                  content.inputTranscription.text
+                );
+                pendingInterim = '';
                 if (clean) {
                   clientWs.send(
                     JSON.stringify({
@@ -302,10 +426,15 @@ wss.on('connection', async (clientWs) => {
                   );
                 }
               }
+
+              if (content?.turnComplete || content?.waitingForInput) {
+                flushPendingInterim();
+              }
             },
             onerror: (err: unknown) => {
-              if (!opened) {
-                reject(err);
+              if (!readyDone) {
+                clearTimeout(setupTimeout);
+                failBeforeReady(err);
                 return;
               }
               if (!closed && clientWs.readyState === WebSocket.OPEN) {
@@ -314,10 +443,18 @@ wss.on('connection', async (clientWs) => {
               }
             },
             onclose: () => {
-              if (!opened) {
-                reject(new Error('Live connection closed before ready (404/unsupported)'));
+              if (!readyDone) {
+                clearTimeout(setupTimeout);
+                failBeforeReady(
+                  new Error(
+                    opened
+                      ? `Model ${model} closed before setupComplete`
+                      : 'Live connection closed before ready (404/unsupported)'
+                  )
+                );
                 return;
               }
+              flushPendingInterim();
               if (!closed && clientWs.readyState === WebSocket.OPEN) {
                 clientWs.send(JSON.stringify({ type: 'closed' }));
               }
@@ -325,16 +462,21 @@ wss.on('connection', async (clientWs) => {
           },
         })
         .then((s) => {
-          if (opened) resolve(s);
-          else {
-            setTimeout(() => (opened ? resolve(s) : reject(new Error('Live open timeout'))), 1500);
-          }
+          resolvedSession = s;
+          tryResolveReady();
         })
-        .catch(reject);
+        .catch((err) => {
+          clearTimeout(setupTimeout);
+          failBeforeReady(err);
+        });
     });
   };
 
-  const initSession = async (overrideKey?: string, preferredLiveModel?: string) => {
+  const initSession = async (
+    overrideKey?: string,
+    preferredLiveModel?: string,
+    languageMode?: string
+  ) => {
     if (session || connecting || closed) return;
     connecting = true;
     const key = (overrideKey || '').trim() || getServerGeminiKey();
@@ -353,6 +495,10 @@ wss.on('connection', async (clientWs) => {
       return;
     }
 
+    const langMode =
+      languageMode === 'sinhala' || languageMode === 'translate' ? languageMode : 'mixed';
+    const languageCodes = langMode === 'sinhala' ? ['si-LK'] : ['si-LK', 'en-US'];
+
     const requestedLive = normalizeGeminiModelId(
       preferredLiveModel,
       'gemini-3.5-transcribe-live'
@@ -368,6 +514,7 @@ wss.on('connection', async (clientWs) => {
 
     try {
       let lastLiveErr: unknown = null;
+      let activeModel = liveCandidates[0];
       for (const candidateModel of liveCandidates) {
         try {
           const isDedicatedStt = candidateModel === 'gemini-3.5-transcribe-live';
@@ -377,27 +524,36 @@ wss.on('connection', async (clientWs) => {
             isDedicatedStt
               ? {
                   responseModalities: [Modality.TEXT],
-                  inputAudioTranscription: { languageCodes: [] },
+                  inputAudioTranscription: { languageCodes },
                 }
               : {
                   responseModalities: [Modality.AUDIO],
                   inputAudioTranscription: {},
                   systemInstruction:
-                    'You are a silent transcription listener for Sri Lankan Sinhala and English speech. Never reply verbally; just listen.',
+                    langMode === 'sinhala'
+                      ? 'You are a silent Sri Lankan Sinhala speech listener. Expect Sinhala language spoken audio. Never speak back.'
+                      : 'You are a silent Sri Lankan Sinhala and English speech listener. Expect Sri Lankan Sinhala with occasional English words. Never speak back.',
                 }
           );
+          activeModel = candidateModel;
+          setupComplete = true;
           break;
         } catch (err) {
           lastLiveErr = err;
+          session = null;
         }
       }
-      if (!session) {
+      if (!session || !setupComplete) {
         throw lastLiveErr instanceof Error
           ? lastLiveErr
           : new Error('Failed to connect to Gemini Live transcription');
       }
 
-      while (bufferedAudio.length > 0 && session && !closed) {
+      if (!closed && clientWs.readyState === WebSocket.OPEN) {
+        clientWs.send(JSON.stringify({ type: 'ready', model: activeModel }));
+      }
+
+      while (bufferedAudio.length > 0 && session && setupComplete && !closed) {
         const nextB64 = bufferedAudio.shift();
         if (nextB64) {
           session.sendRealtimeInput({
@@ -420,7 +576,7 @@ wss.on('connection', async (clientWs) => {
     if (!connecting && !session && !closed) {
       void initSession();
     }
-  }, 120);
+  }, 150);
 
   clientWs.on('message', (raw) => {
     if (closed) return;
@@ -429,22 +585,32 @@ wss.on('connection', async (clientWs) => {
         type?: string;
         apiKey?: string;
         model?: string;
+        languageMode?: string;
         audio?: string;
       };
       if (parsed?.type === 'init') {
         clearTimeout(autoInitTimer);
-        void initSession(parsed.apiKey, parsed.model);
+        void initSession(parsed.apiKey, parsed.model, parsed.languageMode);
+        return;
+      }
+      if (parsed?.type === 'flush') {
+        if (session && setupComplete) {
+          try {
+            session.sendRealtimeInput({ audioStreamEnd: true });
+          } catch {}
+        }
+        flushPendingInterim();
         return;
       }
       if (parsed?.audio && typeof parsed.audio === 'string') {
-        if (session) {
+        if (session && setupComplete) {
           session.sendRealtimeInput({
             audio: {
               data: parsed.audio,
               mimeType: 'audio/pcm;rate=16000',
             },
           });
-        } else if (bufferedAudio.length < 25) {
+        } else if (bufferedAudio.length < 40) {
           bufferedAudio.push(parsed.audio);
         }
       }

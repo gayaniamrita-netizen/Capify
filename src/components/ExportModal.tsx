@@ -7,8 +7,11 @@ import {
   computeExportPlaybackState,
   computeExportTargetDurationSec,
   formatExportSeconds,
+  selectRecorderMimeType,
+  type ExportVideoFormat,
 } from '../utils/exportHelpers';
 import { computeSyncedVideoTime } from '../utils/mediaSlots';
+import { resolveVideoSourceTimeForTimeline } from '../utils/timelineHelpers';
 import type { AspectRatio, Project } from '../types/capify';
 
 export function resolveExportDimensions(
@@ -50,10 +53,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   onToast,
 }) => {
   const [tab, setTab] = useState<'video' | 'subtitles'>('video');
+  const [exportFormat, setExportFormat] = useState<ExportVideoFormat>('mp4');
   const [quality, setQuality] = useState<'720p' | '1080p' | '2K' | '4K'>('1080p');
   const [bgMode, setBgMode] = useState<'video' | 'green' | 'blue'>('video');
   const [offset, setOffset] = useState(0);
   const [rendering, setRendering] = useState(false);
+  const [convertingMp4, setConvertingMp4] = useState(false);
   const [progress, setProgress] = useState(0);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [targetSec, setTargetSec] = useState(() =>
@@ -110,6 +115,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     cleanupRef.current?.();
     cleanupRef.current = null;
     setRendering(false);
+    setConvertingMp4(false);
     setProgress(0);
     setElapsedSec(0);
     onToast('Video export cancelled');
@@ -351,16 +357,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     setTargetSec(fullTargetDuration);
 
     const combinedStream = new MediaStream(tracks);
-    const candidates = hasAudioTrack
-      ? [
-          'video/webm;codecs=vp9,opus',
-          'video/webm;codecs=vp8,opus',
-          'video/webm',
-          'video/mp4',
-        ]
-      : ['video/webm;codecs=vp9', 'video/webm', 'video/mp4'];
-    const mimeType =
-      candidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+    const formatPlan = selectRecorderMimeType(
+      exportFormat,
+      hasAudioTrack,
+      (m) => MediaRecorder.isTypeSupported(m)
+    );
+    const mimeType = formatPlan.mimeType;
 
     let recorder: MediaRecorder;
     try {
@@ -434,28 +436,67 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
     cancelRenderRef.current = stopRecordingSafely;
 
-    recorder.onstop = () => {
+    recorder.onstop = async () => {
       cleanupMedia();
       cleanupRef.current = null;
       cancelRenderRef.current = null;
-      setRendering(false);
 
       if (cancelledRef.current) {
+        setRendering(false);
+        setConvertingMp4(false);
         return;
       }
 
-      const outMime = recorder.mimeType || 'video/webm';
-      const ext = outMime.includes('mp4') ? 'mp4' : 'webm';
-      const blob = new Blob(chunks, { type: outMime });
-      const url = URL.createObjectURL(blob);
+      const outMime = recorder.mimeType || mimeType || 'video/webm';
+      const recordedBlob = new Blob(chunks, { type: outMime });
+      const baseName = `${project.name.replace(/\s+/g, '_')}_${quality}`;
+
+      let finalBlob = recordedBlob;
+      let finalExt: ExportVideoFormat = outMime.includes('mp4') ? 'mp4' : 'webm';
+
+      if (exportFormat === 'mp4' && !outMime.includes('mp4')) {
+        setConvertingMp4(true);
+        try {
+          const resp = await fetch('/api/convert-mp4', {
+            method: 'POST',
+            headers: {
+              'Content-Type': outMime.split(';')[0] || 'video/webm',
+            },
+            body: await recordedBlob.arrayBuffer(),
+          });
+          if (!resp.ok) {
+            throw new Error(`Server returned HTTP ${resp.status}`);
+          }
+          const mp4Blob = await resp.blob();
+          if (mp4Blob.size > 0) {
+            finalBlob = mp4Blob;
+            finalExt = 'mp4';
+          }
+        } catch (err) {
+          onToast(
+            err instanceof Error
+              ? `MP4 converter unavailable (${err.message}); downloaded WebM instead`
+              : 'MP4 converter unavailable; downloaded WebM instead',
+            'error'
+          );
+          finalExt = 'webm';
+        } finally {
+          setConvertingMp4(false);
+        }
+      }
+
+      setRendering(false);
+      if (cancelledRef.current) return;
+
+      const url = URL.createObjectURL(finalBlob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${project.name.replace(/\s+/g, '_')}_${quality}.${ext}`;
+      a.download = `${baseName}.${finalExt}`;
       a.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 10000);
       onClose();
       onToast(
-        `Exported full ${formatExportSeconds(fullTargetDuration)} video (${a.download})`
+        `Exported full ${formatExportSeconds(fullTargetDuration)} ${finalExt.toUpperCase()} video (${a.download})`
       );
     };
 
@@ -565,6 +606,26 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           true
         );
         exportVideo.play().catch(() => {});
+      } else if (
+        exportVideo &&
+        project.videoClips &&
+        project.videoClips.length > 0 &&
+        Number.isFinite(exportVideo.duration) &&
+        exportVideo.duration > 0
+      ) {
+        const clipPos = resolveVideoSourceTimeForTimeline(
+          project.videoClips,
+          fullTargetDuration,
+          state.currentTimeSec,
+          exportVideo.duration,
+          shouldLoopVisualVideo
+        );
+        if (
+          clipPos.inClip &&
+          Math.abs(exportVideo.currentTime - clipPos.sourceTime) > 0.25
+        ) {
+          exportVideo.currentTime = clipPos.sourceTime;
+        }
       }
 
       drawEditorFrame(
@@ -675,6 +736,33 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </div>
 
             <div>
+              <span className="block text-xs text-zinc-400 mb-2">Format</span>
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { id: 'mp4', label: 'MP4 Video (.mp4) · Recommended' },
+                    { id: 'webm', label: 'WebM Video (.webm)' },
+                  ] as const
+                ).map((fmt) => (
+                  <button
+                    key={fmt.id}
+                    type="button"
+                    data-testid={`export-format-${fmt.id}`}
+                    disabled={rendering}
+                    onClick={() => setExportFormat(fmt.id)}
+                    className={`py-2 px-2 rounded-xl text-xs font-bold border transition ${
+                      exportFormat === fmt.id
+                        ? 'border-[#c8f53b] bg-[#c8f53b]/15 text-[#c8f53b]'
+                        : 'border-white/10 bg-white/5 text-zinc-300'
+                    }`}
+                  >
+                    {fmt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
               <span className="block text-xs text-zinc-400 mb-2">Quality</span>
               <div className="grid grid-cols-4 gap-2">
                 {(['720p', '1080p', '2K', '4K'] as const).map((q) => (
@@ -729,9 +817,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <div className="rounded-xl bg-black/50 p-3 border border-white/10 space-y-2">
                 <div className="flex justify-between text-xs">
                   <span className="text-zinc-300">
-                    Rendering full export ({formatExportSeconds(elapsedSec)} / {formatExportSeconds(targetSec)})
+                    {convertingMp4
+                      ? 'Converting render to MP4 (.mp4)...'
+                      : `Rendering full export (${formatExportSeconds(elapsedSec)} / ${formatExportSeconds(targetSec)})`}
                   </span>
-                  <span className="font-mono tabular-nums text-[#c8f53b]">{progress}%</span>
+                  <span className="font-mono tabular-nums text-[#c8f53b]">
+                    {convertingMp4 ? 'MP4' : `${progress}%`}
+                  </span>
                 </div>
                 <div className="w-full h-2 rounded-full bg-white/[0.08] overflow-hidden">
                   <div
@@ -747,9 +839,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 type="button"
                 disabled={rendering}
                 onClick={startVideoExport}
+                data-testid="export-download-video-btn"
                 className="flex-1 py-3 rounded-full bg-[#c8f53b] text-black font-bold text-sm hover:brightness-105 transition disabled:opacity-50"
               >
-                {rendering ? `Rendering (${progress}%)...` : `Download Video (${quality})`}
+                {convertingMp4
+                  ? 'Encoding MP4...'
+                  : rendering
+                    ? `Rendering (${progress}%)...`
+                    : `Download ${exportFormat.toUpperCase()} (${quality})`}
               </button>
               {rendering && (
                 <button
