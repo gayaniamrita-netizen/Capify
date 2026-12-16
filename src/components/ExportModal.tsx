@@ -8,6 +8,7 @@ import {
   computeExportTargetDurationSec,
   formatExportSeconds,
 } from '../utils/exportHelpers';
+import { computeSyncedVideoTime } from '../utils/mediaSlots';
 import type { AspectRatio, Project } from '../types/capify';
 
 export function resolveExportDimensions(
@@ -30,7 +31,9 @@ interface ExportModalProps {
   duration: number;
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
   videoRef: React.RefObject<HTMLVideoElement | null>;
+  audioRef: React.RefObject<HTMLAudioElement | null>;
   hasVideoFile: boolean;
+  hasAudioFile: boolean;
   onClose: () => void;
   onToast: (msg: string, type?: 'info' | 'error') => void;
 }
@@ -40,7 +43,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   duration,
   canvasRef,
   videoRef,
+  audioRef,
   hasVideoFile,
+  hasAudioFile,
   onClose,
   onToast,
 }) => {
@@ -55,8 +60,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     computeExportTargetDurationSec({
       projectDurationSec: duration,
       videoElementDurationSec: videoRef.current?.duration,
+      audioElementDurationSec: audioRef.current?.duration,
       lines: project.lines,
       hasVideoFile,
+      hasAudioFile,
     })
   );
   const cleanupRef = useRef<(() => void) | null>(null);
@@ -138,28 +145,54 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       videoRef.current,
       hasVideoFile,
       bgMode === 'video' ? null : bgMode,
-      sampleBgRef.current
+      sampleBgRef.current,
+      hasAudioFile
     );
 
     const canvasStream = exportCanvas.captureStream(30);
     const tracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
     let exportVideo: HTMLVideoElement | null = null;
+    let exportAudio: HTMLAudioElement | null = null;
     let exportAudioCtx: AudioContext | null = null;
     let hasAudioTrack = false;
     let rafId = 0;
     let backupTimerId = 0;
     let stopped = false;
 
-    const sourceUrl = videoRef.current?.currentSrc || videoRef.current?.src || '';
-    if (hasVideoFile && sourceUrl) {
+    const videoSourceUrl = videoRef.current?.currentSrc || videoRef.current?.src || '';
+    const audioSourceUrl = audioRef.current?.currentSrc || audioRef.current?.src || '';
+
+    const ensureAudioContext = async () => {
+      const AudioCtxCtor =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioCtxCtor) return null;
+      if (!exportAudioCtx) {
+        exportAudioCtx = new AudioCtxCtor();
+      }
+      if (exportAudioCtx.state === 'suspended') {
+        await exportAudioCtx.resume().catch(() => {});
+      }
+      return exportAudioCtx;
+    };
+
+    const closeAudioContext = () => {
+      if (exportAudioCtx) {
+        exportAudioCtx.close().catch(() => {});
+        exportAudioCtx = null;
+      }
+    };
+
+    if (hasVideoFile && videoSourceUrl) {
       try {
         exportVideo = document.createElement('video');
-        exportVideo.src = sourceUrl;
+        exportVideo.src = videoSourceUrl;
         exportVideo.playsInline = true;
         exportVideo.preload = 'auto';
         exportVideo.loop = false;
-        exportVideo.muted = false;
-        exportVideo.volume = 1;
+        exportVideo.muted = hasAudioFile && Boolean(audioSourceUrl);
+        exportVideo.volume = exportVideo.muted ? 0 : 1;
         exportVideo.load();
 
         await new Promise<void>((resolve) => {
@@ -197,21 +230,65 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             resolve();
           };
         });
+      } catch {
+        // ignore video load error
+      }
+    }
 
-        if (cancelledRef.current) return;
+    if (!cancelledRef.current && hasAudioFile && audioSourceUrl) {
+      try {
+        exportAudio = document.createElement('audio');
+        exportAudio.src = audioSourceUrl;
+        exportAudio.preload = 'auto';
+        exportAudio.loop = false;
+        exportAudio.muted = false;
+        exportAudio.volume = 1;
+        exportAudio.load();
 
-        const AudioCtxCtor =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext?: typeof AudioContext })
-            .webkitAudioContext;
-
-        if (AudioCtxCtor && exportVideo) {
-          exportAudioCtx = new AudioCtxCtor();
-          if (exportAudioCtx.state === 'suspended') {
-            await exportAudioCtx.resume().catch(() => {});
+        await new Promise<void>((resolve) => {
+          if (!exportAudio) {
+            resolve();
+            return;
           }
-          const srcNode = exportAudioCtx.createMediaElementSource(exportVideo);
-          const destNode = exportAudioCtx.createMediaStreamDestination();
+          if (exportAudio.readyState >= 2 && Number.isFinite(exportAudio.duration) && exportAudio.duration > 0) {
+            resolve();
+            return;
+          }
+          const timer = window.setTimeout(() => resolve(), 5000);
+          exportAudio.onloadedmetadata = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+          exportAudio.oncanplay = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+          exportAudio.onerror = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+
+        const ctx = await ensureAudioContext();
+        if (ctx && exportAudio) {
+          const srcNode = ctx.createMediaElementSource(exportAudio);
+          const destNode = ctx.createMediaStreamDestination();
+          srcNode.connect(destNode);
+          const audioTracks = destNode.stream.getAudioTracks();
+          if (audioTracks.length > 0) {
+            tracks.push(...audioTracks);
+            hasAudioTrack = true;
+          }
+        }
+      } catch {
+        hasAudioTrack = false;
+      }
+    } else if (!cancelledRef.current && exportVideo) {
+      try {
+        const ctx = await ensureAudioContext();
+        if (ctx) {
+          const srcNode = ctx.createMediaElementSource(exportVideo);
+          const destNode = ctx.createMediaStreamDestination();
           srcNode.connect(destNode);
           const audioTracks = destNode.stream.getAudioTracks();
           if (audioTracks.length > 0) {
@@ -220,7 +297,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           }
         }
 
-        if (!hasAudioTrack && exportVideo) {
+        if (!hasAudioTrack) {
           const capVideo = exportVideo as HTMLVideoElement & {
             captureStream?: () => MediaStream;
             mozCaptureStream?: () => MediaStream;
@@ -244,19 +321,32 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         exportVideo.removeAttribute('src');
         exportVideo.load();
       }
-      exportAudioCtx?.close().catch(() => {});
+      if (exportAudio) {
+        exportAudio.pause();
+        exportAudio.removeAttribute('src');
+        exportAudio.load();
+      }
+      closeAudioContext();
       tracks.forEach((tr) => tr.stop());
       return;
     }
 
+    const videoDur =
+      exportVideo && Number.isFinite(exportVideo.duration) && exportVideo.duration > 0
+        ? exportVideo.duration
+        : videoRef.current?.duration;
+    const audioDur =
+      exportAudio && Number.isFinite(exportAudio.duration) && exportAudio.duration > 0
+        ? exportAudio.duration
+        : audioRef.current?.duration;
+
     const fullTargetDuration = computeExportTargetDurationSec({
       projectDurationSec: duration,
-      videoElementDurationSec:
-        exportVideo && Number.isFinite(exportVideo.duration) && exportVideo.duration > 0
-          ? exportVideo.duration
-          : videoRef.current?.duration,
+      videoElementDurationSec: videoDur,
+      audioElementDurationSec: audioDur,
       lines: project.lines,
-      hasVideoFile: Boolean(hasVideoFile && sourceUrl),
+      hasVideoFile: Boolean(hasVideoFile && videoSourceUrl),
+      hasAudioFile: Boolean(hasAudioFile && audioSourceUrl),
     });
     setTargetSec(fullTargetDuration);
 
@@ -301,10 +391,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         exportVideo.load();
         exportVideo = null;
       }
-      if (exportAudioCtx) {
-        exportAudioCtx.close().catch(() => {});
-        exportAudioCtx = null;
+      if (exportAudio) {
+        exportAudio.onended = null;
+        exportAudio.onloadedmetadata = null;
+        exportAudio.oncanplay = null;
+        exportAudio.onerror = null;
+        exportAudio.pause();
+        exportAudio.removeAttribute('src');
+        exportAudio.load();
+        exportAudio = null;
       }
+      closeAudioContext();
       tracks.forEach((tr) => tr.stop());
     };
     cleanupRef.current = cleanupMedia;
@@ -362,13 +459,20 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       );
     };
 
+    const shouldLoopVisualVideo = Boolean(
+      exportVideo &&
+        exportAudio &&
+        Number.isFinite(exportVideo.duration) &&
+        exportVideo.duration > 0.25 &&
+        fullTargetDuration > exportVideo.duration + 0.25
+    );
+
     let videoIsPlaying = false;
     if (exportVideo) {
       exportVideo.currentTime = 0;
-      exportVideo.loop = false;
+      exportVideo.loop = shouldLoopVisualVideo;
       try {
-        // First try unmuted playback; if browser blocks unmuted play without audio routing, mute and play
-        exportVideo.muted = !hasAudioTrack;
+        exportVideo.muted = Boolean(exportAudio) || !hasAudioTrack;
         await exportVideo.play();
         videoIsPlaying = true;
       } catch {
@@ -379,6 +483,19 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         } catch {
           videoIsPlaying = false;
         }
+      }
+    }
+
+    let audioIsPlaying = false;
+    if (exportAudio) {
+      exportAudio.currentTime = 0;
+      exportAudio.loop = false;
+      try {
+        exportAudio.muted = false;
+        await exportAudio.play();
+        audioIsPlaying = true;
+      } catch {
+        audioIsPlaying = false;
       }
     }
 
@@ -399,14 +516,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         exportVideo || videoRef.current,
         hasVideoFile,
         bgMode === 'video' ? null : bgMode,
-        sampleBgRef.current
+        sampleBgRef.current,
+        hasAudioFile
       );
       setElapsedSec(fullTargetDuration);
       setProgress(100);
       stopRecordingSafely();
     };
 
-    if (exportVideo) {
+    if (exportAudio) {
+      exportAudio.onended = () => {
+        if (!exportVideo || exportVideo.ended || shouldLoopVisualVideo || fullTargetDuration <= (exportAudio?.duration || 0) + 0.2) {
+          finishFinalFrame();
+        }
+      };
+    } else if (exportVideo) {
       exportVideo.onended = () => {
         finishFinalFrame();
       };
@@ -421,9 +545,27 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         videoPlaying: videoIsPlaying && Boolean(exportVideo && !exportVideo.paused),
         videoEnded: Boolean(exportVideo?.ended),
         videoCurrentTime: exportVideo?.currentTime || 0,
+        hasAudioEl: Boolean(exportAudio),
+        audioPlaying: audioIsPlaying && Boolean(exportAudio && !exportAudio.paused),
+        audioEnded: Boolean(exportAudio?.ended),
+        audioCurrentTime: exportAudio?.currentTime || 0,
         elapsedMs,
         targetDurationSec: fullTargetDuration,
       });
+
+      if (
+        exportVideo &&
+        shouldLoopVisualVideo &&
+        exportVideo.ended &&
+        state.currentTimeSec < fullTargetDuration - 0.1
+      ) {
+        exportVideo.currentTime = computeSyncedVideoTime(
+          state.currentTimeSec,
+          exportVideo.duration,
+          true
+        );
+        exportVideo.play().catch(() => {});
+      }
 
       drawEditorFrame(
         exportCanvas,
@@ -432,7 +574,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         exportVideo || videoRef.current,
         hasVideoFile,
         bgMode === 'video' ? null : bgMode,
-        sampleBgRef.current
+        sampleBgRef.current,
+        hasAudioFile
       );
       setElapsedSec(state.currentTimeSec);
       setProgress(Math.round(state.progress * 100));
@@ -454,6 +597,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         videoPlaying: videoIsPlaying && Boolean(exportVideo && !exportVideo.paused),
         videoEnded: Boolean(exportVideo?.ended),
         videoCurrentTime: exportVideo?.currentTime || 0,
+        hasAudioEl: Boolean(exportAudio),
+        audioPlaying: audioIsPlaying && Boolean(exportAudio && !exportAudio.paused),
+        audioEnded: Boolean(exportAudio?.ended),
+        audioCurrentTime: exportAudio?.currentTime || 0,
         elapsedMs,
         targetDurationSec: fullTargetDuration,
       });
@@ -522,7 +669,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 data-testid="export-target-duration"
                 className="font-mono font-semibold text-[#c8f53b] tabular-nums"
               >
-                {formatExportSeconds(targetSec)} (Full video)
+                {formatExportSeconds(targetSec)}{' '}
+                {hasVideoFile ? '(Full video)' : hasAudioFile ? '(Full audio)' : '(Sample)'}
               </span>
             </div>
 
@@ -552,7 +700,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <div className="grid grid-cols-3 gap-2">
                 {(
                   [
-                    { id: 'video', label: 'Your video' },
+                    {
+                      id: 'video',
+                      label: hasVideoFile ? 'Your video' : hasAudioFile ? 'Audio stage' : 'Your video',
+                    },
                     { id: 'green', label: 'Green screen' },
                     { id: 'blue', label: 'Blue screen' },
                   ] as const
@@ -578,7 +729,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <div className="rounded-xl bg-black/50 p-3 border border-white/10 space-y-2">
                 <div className="flex justify-between text-xs">
                   <span className="text-zinc-300">
-                    Rendering full video ({formatExportSeconds(elapsedSec)} / {formatExportSeconds(targetSec)})
+                    Rendering full export ({formatExportSeconds(elapsedSec)} / {formatExportSeconds(targetSec)})
                   </span>
                   <span className="font-mono tabular-nums text-[#c8f53b]">{progress}%</span>
                 </div>

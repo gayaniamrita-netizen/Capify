@@ -1,5 +1,15 @@
 import React, { useState } from 'react';
-import { KeyRound, Mic, Plus, Sparkles, Trash2, UploadCloud, UserCheck } from 'lucide-react';
+import {
+  AudioLines,
+  Film,
+  KeyRound,
+  Mic,
+  Plus,
+  Sparkles,
+  Trash2,
+  UploadCloud,
+  UserCheck,
+} from 'lucide-react';
 import { normalizeSinhalaText } from '../../../shared/sinhalaNormalizer';
 import { SITE_MEDIA } from '../../constants/mediaAssets';
 import {
@@ -21,12 +31,19 @@ interface ProjectFilesPanelProps {
   currentTime: number;
   singlishEnabled: boolean;
   searchQuery: string;
+  hasVideoTrack: boolean;
+  hasAudioTrack: boolean;
   videoThumbnailUrl?: string;
   videoUrl?: string | null;
+  videoFileName?: string;
+  audioFileName?: string;
   mediaFileName?: string;
   onSearchChange: (q: string) => void;
   onToggleSinglish: (v: boolean) => void;
   onImportMediaFile: (file: File) => void;
+  onImportVideoFile?: (file: File) => void;
+  onImportAudioFile?: (file: File) => void;
+  onRemoveVideoTrack?: () => void;
   onSelectLine: (id: string) => void;
   onSeekTo: (t: number) => void;
   onToggleBehindPerson: (lineId: string) => void;
@@ -49,12 +66,19 @@ export const ProjectFilesPanel: React.FC<ProjectFilesPanelProps> = ({
   currentTime,
   singlishEnabled,
   searchQuery,
+  hasVideoTrack,
+  hasAudioTrack,
   videoThumbnailUrl,
   videoUrl,
+  videoFileName,
+  audioFileName,
   mediaFileName,
   onSearchChange,
   onToggleSinglish,
   onImportMediaFile,
+  onImportVideoFile,
+  onImportAudioFile,
+  onRemoveVideoTrack,
   onSelectLine,
   onSeekTo,
   onToggleBehindPerson,
@@ -70,6 +94,7 @@ export const ProjectFilesPanel: React.FC<ProjectFilesPanelProps> = ({
   onClickWord,
 }) => {
   const [rightTab, setRightTab] = useState<'captions' | 'files'>('captions');
+  const isAudioOnly = hasAudioTrack && !hasVideoTrack;
   const wordCount = project.lines.reduce((a, l) => a + l.words.length, 0);
   const activeLineId =
     project.lines[findActiveCaptionLineIndex(project.lines, currentTime)]?.id || null;
@@ -114,14 +139,14 @@ export const ProjectFilesPanel: React.FC<ProjectFilesPanelProps> = ({
         </div>
 
         <div className="flex items-stretch gap-2">
-          <div className="relative w-24 h-16 rounded-xl overflow-hidden border border-white/15 shrink-0 bg-black">
-            {videoThumbnailUrl ? (
+          <div className="relative w-24 h-16 rounded-xl overflow-hidden border border-white/15 shrink-0 bg-black flex items-center justify-center">
+            {videoThumbnailUrl && hasVideoTrack ? (
               <img
                 src={videoThumbnailUrl}
-                alt={mediaFileName || project.name}
+                alt={videoFileName || mediaFileName || project.name}
                 className="w-full h-full object-cover"
               />
-            ) : videoUrl ? (
+            ) : videoUrl && hasVideoTrack ? (
               <video
                 src={videoUrl}
                 muted
@@ -129,6 +154,11 @@ export const ProjectFilesPanel: React.FC<ProjectFilesPanelProps> = ({
                 preload="metadata"
                 className="w-full h-full object-cover"
               />
+            ) : isAudioOnly ? (
+              <div className="w-full h-full flex flex-col items-center justify-start pt-2 bg-[#c8f53b]/10 text-[#c8f53b]">
+                <AudioLines className="w-4 h-4" />
+                <span className="text-[9px] font-bold tracking-wider mt-0.5">AUDIO</span>
+              </div>
             ) : (
               <img
                 src={SITE_MEDIA.heroKitchen.webp}
@@ -142,17 +172,28 @@ export const ProjectFilesPanel: React.FC<ProjectFilesPanelProps> = ({
           </div>
 
           <label className="flex-1 cursor-pointer rounded-xl border border-dashed border-white/20 hover:border-[#c8f53b] bg-white/[0.02] px-2.5 py-2 flex flex-col items-center justify-center text-center transition">
-            <UploadCloud className="w-4 h-4 text-zinc-300 mb-1" />
+            <UploadCloud className="w-4 h-4 text-[#c8f53b] mb-1" />
             <span className="text-[11px] font-medium text-zinc-200 leading-tight">
-              {videoUrl || videoThumbnailUrl ? 'Replace video or audio' : 'Import videos or sounds'}
+              {isAudioOnly
+                ? 'Add background video'
+                : hasVideoTrack
+                  ? 'Replace video or audio'
+                  : 'Import videos or sounds'}
             </span>
             <input
               type="file"
-              accept="video/*,audio/*"
+              accept={isAudioOnly ? 'video/*' : 'video/*,audio/*'}
+              data-testid="panel-add-media-input"
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
-                if (f) onImportMediaFile(f);
+                if (f) {
+                  if (isAudioOnly && onImportVideoFile) {
+                    onImportVideoFile(f);
+                  } else {
+                    onImportMediaFile(f);
+                  }
+                }
                 e.target.value = '';
               }}
             />
@@ -162,14 +203,75 @@ export const ProjectFilesPanel: React.FC<ProjectFilesPanelProps> = ({
 
       {rightTab === 'files' ? (
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
-          <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 space-y-1.5">
-            <div className="text-xs font-semibold text-white truncate">
-              {mediaFileName || project.name}
+          {/* Video Track Card */}
+          <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                <Film className="w-3.5 h-3.5 text-[#c8f53b]" />
+                <span>Video track</span>
+              </span>
+              {hasVideoTrack && onRemoveVideoTrack && (
+                <button
+                  type="button"
+                  onClick={onRemoveVideoTrack}
+                  className="text-[11px] text-zinc-400 hover:text-red-400"
+                >
+                  Remove
+                </button>
+              )}
             </div>
-            <div className="text-[11px] text-zinc-400">
-              {project.aspectRatio} · {formatTime(duration)} · {project.lines.length} caption lines
+            <div className="text-[11px] text-zinc-400 truncate">
+              {hasVideoTrack
+                ? videoFileName || mediaFileName || 'Attached video'
+                : isAudioOnly
+                  ? 'No video attached yet — captions use audio track'
+                  : 'Using sample preview background'}
             </div>
+            <label className="cursor-pointer w-full py-2 rounded-lg bg-[#c8f53b]/15 hover:bg-[#c8f53b] text-[#c8f53b] hover:text-black border border-[#c8f53b]/35 text-xs font-bold flex items-center justify-center gap-1.5 transition">
+              <Plus className="w-3.5 h-3.5" />
+              <span>{hasVideoTrack ? 'Replace video' : 'Add video'}</span>
+              <input
+                type="file"
+                accept="video/*"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) (onImportVideoFile || onImportMediaFile)(f);
+                  e.target.value = '';
+                }}
+              />
+            </label>
           </div>
+
+          {/* Audio Track Card */}
+          <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 space-y-2">
+            <div className="text-xs font-bold text-white flex items-center gap-1.5">
+              <AudioLines className="w-3.5 h-3.5 text-[#c8f53b]" />
+              <span>Audio track</span>
+            </div>
+            <div className="text-[11px] text-zinc-400 truncate">
+              {hasAudioTrack
+                ? audioFileName || mediaFileName || 'Uploaded audio track'
+                : hasVideoTrack
+                  ? 'Using embedded video audio'
+                  : `${project.aspectRatio} · ${formatTime(duration)} · ${project.lines.length} caption lines`}
+            </div>
+            <label className="cursor-pointer w-full py-2 rounded-lg bg-white/[0.06] hover:bg-white/15 text-xs font-semibold text-zinc-200 flex items-center justify-center gap-1.5 transition">
+              <UploadCloud className="w-3.5 h-3.5 text-[#c8f53b]" />
+              <span>{hasAudioTrack ? 'Replace audio track' : 'Add audio track'}</span>
+              <input
+                type="file"
+                accept="audio/*"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) (onImportAudioFile || onImportMediaFile)(f);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+          </div>
+
           <button
             type="button"
             onClick={onOpenLive}

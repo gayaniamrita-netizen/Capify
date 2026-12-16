@@ -77,6 +77,56 @@ test('computeExportPlaybackState continues until full target duration without cu
   assert.equal(completedByVideoEnd.progress, 1);
 });
 
+test('computeExportTargetDurationSec and computeExportPlaybackState support audio-only and audio+shorter-video projects', () => {
+  const audioOnlyDur = computeExportTargetDurationSec({
+    projectDurationSec: 5,
+    audioElementDurationSec: 34.6,
+    hasAudioFile: true,
+    hasVideoFile: false,
+  });
+  assert.equal(audioOnlyDur, 34.6);
+
+  const dualTrackLongAudio = computeExportTargetDurationSec({
+    projectDurationSec: 12,
+    videoElementDurationSec: 12.0,
+    audioElementDurationSec: 34.6,
+    hasVideoFile: true,
+    hasAudioFile: true,
+  });
+  assert.equal(dualTrackLongAudio, 34.6);
+
+  // When visual B-roll ends at 12s while master audio track is still playing at 15.2s, export must keep running
+  const midDualTrack = computeExportPlaybackState({
+    hasVideoEl: true,
+    videoPlaying: false,
+    videoEnded: true,
+    videoCurrentTime: 12.0,
+    hasAudioEl: true,
+    audioPlaying: true,
+    audioEnded: false,
+    audioCurrentTime: 15.2,
+    elapsedMs: 15200,
+    targetDurationSec: 34.6,
+  });
+  assert.equal(midDualTrack.shouldStop, false);
+  assert.equal(midDualTrack.currentTimeSec, 15.2);
+
+  const completedByAudioEnd = computeExportPlaybackState({
+    hasVideoEl: true,
+    videoPlaying: false,
+    videoEnded: true,
+    videoCurrentTime: 12.0,
+    hasAudioEl: true,
+    audioPlaying: false,
+    audioEnded: true,
+    audioCurrentTime: 34.6,
+    elapsedMs: 34650,
+    targetDurationSec: 34.6,
+  });
+  assert.equal(completedByAudioEnd.shouldStop, true);
+  assert.equal(completedByAudioEnd.progress, 1);
+});
+
 test('formatExportSeconds formats minutes and tenths cleanly', () => {
   assert.equal(formatExportSeconds(60.7), '01:00.7');
   assert.equal(formatExportSeconds(8.4), '00:08.4');

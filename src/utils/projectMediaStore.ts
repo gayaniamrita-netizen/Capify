@@ -1,13 +1,28 @@
 import type { AspectRatio } from '../types/capify';
+import {
+  isAudioMimeOrName,
+  isVideoMimeOrName,
+  resolveStoredMediaSlots,
+} from './mediaSlots';
+
+export { isAudioMimeOrName, isVideoMimeOrName, resolveStoredMediaSlots };
 
 export interface StoredProjectMedia {
   projectId: string;
-  blob: Blob;
+  blob?: Blob;
   fileName: string;
   mimeType: string;
   durationSec: number;
   thumbnailDataUrl?: string;
   updatedAt: string;
+  videoBlob?: Blob;
+  videoFileName?: string;
+  videoMimeType?: string;
+  videoDurationSec?: number;
+  audioBlob?: Blob;
+  audioFileName?: string;
+  audioMimeType?: string;
+  audioDurationSec?: number;
 }
 
 export interface ProjectMediaPreview {
@@ -17,6 +32,12 @@ export interface ProjectMediaPreview {
   durationSec: number;
   thumbnailDataUrl?: string;
   updatedAt: string;
+  hasVideo?: boolean;
+  hasAudio?: boolean;
+  videoFileName?: string;
+  videoDurationSec?: number;
+  audioFileName?: string;
+  audioDurationSec?: number;
 }
 
 const DB_NAME = 'capify_project_media_v1';
@@ -43,11 +64,23 @@ function openMediaDb(): Promise<IDBDatabase | null> {
   });
 }
 
-export function isVideoMimeOrName(mimeType: string, fileName: string): boolean {
-  const m = (mimeType || '').toLowerCase();
-  if (m.startsWith('video/')) return true;
-  if (m.startsWith('audio/')) return false;
-  return /\.(mp4|mov|webm|m4v|mkv|3gp|ogv)$/i.test(fileName || '');
+function buildPreviewFromRecord(record: StoredProjectMedia): ProjectMediaPreview {
+  const slots = resolveStoredMediaSlots(record);
+  const primary = slots.video || slots.audio;
+  return {
+    projectId: record.projectId,
+    fileName: primary?.fileName || record.fileName,
+    mimeType: primary?.mimeType || record.mimeType,
+    durationSec: slots.durationSec,
+    thumbnailDataUrl: slots.video ? record.thumbnailDataUrl : undefined,
+    updatedAt: record.updatedAt,
+    hasVideo: Boolean(slots.video),
+    hasAudio: Boolean(slots.audio),
+    videoFileName: slots.video?.fileName,
+    videoDurationSec: slots.video?.durationSec,
+    audioFileName: slots.audio?.fileName,
+    audioDurationSec: slots.audio?.durationSec,
+  };
 }
 
 export async function extractVideoPreviewMetadata(
@@ -178,6 +211,22 @@ export async function extractVideoPreviewMetadata(
   }
 }
 
+async function putProjectMediaRecord(record: StoredProjectMedia): Promise<void> {
+  const db = await openMediaDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
 export async function saveProjectMedia(
   projectId: string,
   fileOrBlob: Blob,
@@ -186,61 +235,141 @@ export async function saveProjectMedia(
     mimeType?: string;
     durationSec?: number;
     thumbnailDataUrl?: string;
+    slot?: 'video' | 'audio' | 'auto';
+    replaceAll?: boolean;
   }
 ): Promise<ProjectMediaPreview | null> {
   if (!projectId) return null;
+  const fallbackName = isAudioMimeOrName(fileOrBlob.type || '', '')
+    ? 'uploaded_audio.mp3'
+    : 'uploaded_video.mp4';
   const fileName =
     meta?.fileName ||
     (fileOrBlob instanceof File ? fileOrBlob.name : '') ||
-    'uploaded_video.mp4';
-  const mimeType = meta?.mimeType || fileOrBlob.type || 'video/mp4';
+    fallbackName;
+  const mimeType =
+    meta?.mimeType ||
+    fileOrBlob.type ||
+    (isAudioMimeOrName('', fileName) ? 'audio/mpeg' : 'video/mp4');
+
+  const resolvedSlot: 'video' | 'audio' =
+    meta?.slot === 'video'
+      ? 'video'
+      : meta?.slot === 'audio'
+        ? 'audio'
+        : isAudioMimeOrName(mimeType, fileName)
+          ? 'audio'
+          : 'video';
 
   let durationSec = meta?.durationSec ?? 0;
   let thumbnailDataUrl = meta?.thumbnailDataUrl;
 
-  if (!durationSec || !thumbnailDataUrl) {
+  if (!durationSec || (resolvedSlot === 'video' && !thumbnailDataUrl)) {
     const extracted = await extractVideoPreviewMetadata(fileOrBlob, fileName);
     if (!durationSec && extracted.durationSec > 0) {
       durationSec = extracted.durationSec;
     }
-    if (!thumbnailDataUrl && extracted.thumbnailDataUrl) {
+    if (resolvedSlot === 'video' && !thumbnailDataUrl && extracted.thumbnailDataUrl) {
       thumbnailDataUrl = extracted.thumbnailDataUrl;
     }
   }
 
+  const existing = await loadProjectMedia(projectId);
+  const existingSlots = resolveStoredMediaSlots(existing);
+  const nextVideo =
+    resolvedSlot === 'video'
+      ? {
+          blob: fileOrBlob,
+          fileName,
+          mimeType,
+          durationSec,
+        }
+      : meta?.replaceAll
+        ? null
+        : existingSlots.video;
+  const nextAudio =
+    resolvedSlot === 'audio'
+      ? {
+          blob: fileOrBlob,
+          fileName,
+          mimeType,
+          durationSec,
+        }
+      : meta?.replaceAll
+        ? null
+        : existingSlots.audio;
+
+  const primary = nextVideo || nextAudio;
+  const combinedDuration = Math.max(
+    nextVideo?.durationSec || 0,
+    nextAudio?.durationSec || 0,
+    durationSec
+  );
+
   const record: StoredProjectMedia = {
     projectId,
-    blob: fileOrBlob,
-    fileName,
-    mimeType,
-    durationSec,
-    thumbnailDataUrl,
+    blob: primary?.blob,
+    fileName: primary?.fileName || fileName,
+    mimeType: primary?.mimeType || mimeType,
+    durationSec: combinedDuration,
+    thumbnailDataUrl:
+      resolvedSlot === 'video'
+        ? thumbnailDataUrl
+        : nextVideo
+          ? existing?.thumbnailDataUrl
+          : undefined,
     updatedAt: new Date().toISOString(),
+    videoBlob: nextVideo?.blob,
+    videoFileName: nextVideo?.fileName,
+    videoMimeType: nextVideo?.mimeType,
+    videoDurationSec: nextVideo?.durationSec,
+    audioBlob: nextAudio?.blob,
+    audioFileName: nextAudio?.fileName,
+    audioMimeType: nextAudio?.mimeType,
+    audioDurationSec: nextAudio?.durationSec,
   };
 
-  const db = await openMediaDb();
-  if (db) {
-    await new Promise<void>((resolve) => {
-      try {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
-        tx.objectStore(STORE_NAME).put(record);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
-        tx.onabort = () => resolve();
-      } catch {
-        resolve();
-      }
-    });
+  await putProjectMediaRecord(record);
+  return buildPreviewFromRecord(record);
+}
+
+export async function removeProjectMediaSlot(
+  projectId: string,
+  slot: 'video' | 'audio'
+): Promise<ProjectMediaPreview | null> {
+  if (!projectId) return null;
+  const existing = await loadProjectMedia(projectId);
+  if (!existing) return null;
+  const slots = resolveStoredMediaSlots(existing);
+  const nextVideo = slot === 'video' ? null : slots.video;
+  const nextAudio = slot === 'audio' ? null : slots.audio;
+
+  if (!nextVideo && !nextAudio) {
+    await deleteProjectMedia(projectId);
+    return null;
   }
 
-  return {
-    projectId: record.projectId,
-    fileName: record.fileName,
-    mimeType: record.mimeType,
-    durationSec: record.durationSec,
-    thumbnailDataUrl: record.thumbnailDataUrl,
-    updatedAt: record.updatedAt,
+  const primary = nextVideo || nextAudio!;
+  const record: StoredProjectMedia = {
+    projectId,
+    blob: primary.blob,
+    fileName: primary.fileName,
+    mimeType: primary.mimeType,
+    durationSec: Math.max(nextVideo?.durationSec || 0, nextAudio?.durationSec || 0),
+    thumbnailDataUrl: nextVideo ? existing.thumbnailDataUrl : undefined,
+    updatedAt: new Date().toISOString(),
+    videoBlob: nextVideo?.blob,
+    videoFileName: nextVideo?.fileName,
+    videoMimeType: nextVideo?.mimeType,
+    videoDurationSec: nextVideo?.durationSec,
+    audioBlob: nextAudio?.blob,
+    audioFileName: nextAudio?.fileName,
+    audioMimeType: nextAudio?.mimeType,
+    audioDurationSec: nextAudio?.durationSec,
   };
+
+  await putProjectMediaRecord(record);
+  return buildPreviewFromRecord(record);
 }
 
 export async function loadProjectMedia(
@@ -282,14 +411,7 @@ export async function listProjectMediaPreviews(): Promise<
         }
         const val = cursor.value as StoredProjectMedia;
         if (val?.projectId) {
-          map[val.projectId] = {
-            projectId: val.projectId,
-            fileName: val.fileName,
-            mimeType: val.mimeType,
-            durationSec: val.durationSec,
-            thumbnailDataUrl: val.thumbnailDataUrl,
-            updatedAt: val.updatedAt,
-          };
+          map[val.projectId] = buildPreviewFromRecord(val);
         }
         cursor.continue();
       };

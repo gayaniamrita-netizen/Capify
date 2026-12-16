@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AudioLines,
   Copy,
   Eye,
   EyeOff,
@@ -17,6 +18,7 @@ import {
   Trash2,
   Type,
   Undo2,
+  Upload,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -28,6 +30,7 @@ import {
 } from '../../utils/captions';
 import { getVideoEffectDef } from '../../utils/studioEffects';
 import { computeTimelineSeekSeconds } from '../../utils/timelineHelpers';
+import { isVideoMimeOrName } from '../../utils/mediaSlots';
 import type {
   CaptionLine,
   Project,
@@ -44,6 +47,11 @@ interface StudioTimelineProps {
   timelineZoom: number;
   canUndo: boolean;
   canRedo: boolean;
+  hasVideoTrack: boolean;
+  hasAudioTrack: boolean;
+  videoFileName?: string;
+  audioFileName?: string;
+  waveformBars?: number[];
   videoThumbnailUrl?: string;
   onUndo: () => void;
   onRedo: () => void;
@@ -61,6 +69,9 @@ interface StudioTimelineProps {
   onDropEffectOnTrack: (type: VideoEffectType, startSec: number) => void;
   onDeleteEffect: (effectId: string) => void;
   onUpdateTrackPrefs: (patch: Partial<StudioTrackPrefs>) => void;
+  onAttachVideoFile: (file: File) => void;
+  onAttachAudioFile?: (file: File) => void;
+  onRemoveVideoTrack?: () => void;
 }
 
 export const StudioTimeline: React.FC<StudioTimelineProps> = ({
@@ -72,6 +83,11 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
   timelineZoom,
   canUndo,
   canRedo,
+  hasVideoTrack,
+  hasAudioTrack,
+  videoFileName,
+  audioFileName,
+  waveformBars,
   videoThumbnailUrl,
   onUndo,
   onRedo,
@@ -89,9 +105,13 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
   onDropEffectOnTrack,
   onDeleteEffect,
   onUpdateTrackPrefs,
+  onAttachVideoFile,
+  onAttachAudioFile,
+  onRemoveVideoTrack,
 }) => {
   const [cursorTool, setCursorTool] = useState<'select' | 'cut'>('select');
   const [isDragOverEffects, setIsDragOverEffects] = useState(false);
+  const [isDragOverVideo, setIsDragOverVideo] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
 
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
@@ -201,8 +221,17 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
     onDropEffectOnTrack(effectType, dropSec);
   };
 
+  const handleVideoDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragOverVideo(false);
+    const dropped = e.dataTransfer.files?.[0];
+    if (dropped && isVideoMimeOrName(dropped.type, dropped.name)) {
+      onAttachVideoFile(dropped);
+    }
+  };
+
   const waveformCount = Math.max(80, Math.floor(totalW / 6));
-  const filmstripThumb = videoThumbnailUrl || SITE_MEDIA.heroKitchen.webp;
+  const filmstripThumb = videoThumbnailUrl || (!hasAudioTrack ? SITE_MEDIA.heroKitchen.webp : undefined);
   const activeLineIdx = findActiveCaptionLineIndex(project.lines, currentTime);
   const activeWordIdxInLine =
     activeLineIdx >= 0
@@ -352,28 +381,60 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
       {/* Multi-Track Body */}
       <div className="flex-1 flex min-h-0 overflow-y-auto overflow-x-hidden bg-[#08080a]">
         {/* Fixed Left Track Header Column */}
-        <div className="w-32 shrink-0 border-r border-white/10 bg-[#0b0b0e] flex flex-col text-[11px] font-medium text-zinc-300">
+        <div className="w-36 shrink-0 border-r border-white/10 bg-[#0b0b0e] flex flex-col text-[11px] font-medium text-zinc-300">
           <div className="h-5 border-b border-white/5 shrink-0" />
 
-          <div className="h-7 px-2.5 flex items-center justify-between border-b border-white/5 shrink-0">
-            <span className="flex items-center gap-1.5">
-              <Film className="w-3.5 h-3.5 text-zinc-400" />
+          <div className="h-7 px-2 flex items-center justify-between gap-1 border-b border-white/5 shrink-0">
+            <span className="flex items-center gap-1 min-w-0 shrink-0">
+              <Film className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
               <span>Video</span>
             </span>
-            <button
-              type="button"
-              aria-label={prefs.videoVisible ? 'Hide video track' : 'Show video track'}
-              onClick={() =>
-                onUpdateTrackPrefs({ videoVisible: !prefs.videoVisible })
-              }
-              className="text-zinc-400 hover:text-white"
-            >
-              {prefs.videoVisible ? (
-                <Eye className="w-3.5 h-3.5" />
-              ) : (
-                <EyeOff className="w-3.5 h-3.5 text-zinc-600" />
+            <div className="flex items-center gap-1 shrink-0">
+              <label
+                title={hasVideoTrack ? 'Replace video on timeline' : 'Add video to timeline'}
+                aria-label={hasVideoTrack ? 'Replace video on timeline' : 'Add video to timeline'}
+                className="cursor-pointer px-1 py-0.5 rounded bg-[#c8f53b]/15 hover:bg-[#c8f53b] text-[#c8f53b] hover:text-black flex items-center gap-0.5 text-[10px] font-bold transition"
+              >
+                <Plus className="w-3 h-3" />
+                {!hasVideoTrack && <span>Add</span>}
+                <input
+                  type="file"
+                  accept="video/*"
+                  data-testid="timeline-header-add-video-input"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) onAttachVideoFile(f);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+              {hasVideoTrack && onRemoveVideoTrack && (
+                <button
+                  type="button"
+                  aria-label="Remove video from timeline"
+                  title="Remove video track"
+                  onClick={onRemoveVideoTrack}
+                  className="text-zinc-500 hover:text-red-400"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
               )}
-            </button>
+              <button
+                type="button"
+                aria-label={prefs.videoVisible ? 'Hide video track' : 'Show video track'}
+                onClick={() =>
+                  onUpdateTrackPrefs({ videoVisible: !prefs.videoVisible })
+                }
+                className="text-zinc-400 hover:text-white"
+              >
+                {prefs.videoVisible ? (
+                  <Eye className="w-3.5 h-3.5" />
+                ) : (
+                  <EyeOff className="w-3.5 h-3.5 text-zinc-600" />
+                )}
+              </button>
+            </div>
           </div>
 
           <div className="h-6 px-2.5 flex items-center gap-1.5 border-b border-white/5 shrink-0">
@@ -402,23 +463,44 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
             </button>
           </div>
 
-          <div className="h-7 px-2.5 flex items-center justify-between border-b border-white/5 shrink-0">
-            <span className="flex items-center gap-1.5">
-              <Volume2 className="w-3.5 h-3.5 text-zinc-400" />
-              <span>Sound</span>
+          <div className="h-7 px-2 flex items-center justify-between gap-1 border-b border-white/5 shrink-0">
+            <span className="flex items-center gap-1 min-w-0">
+              <AudioLines className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+              <span className="truncate">Sound</span>
             </span>
-            <button
-              type="button"
-              aria-label={prefs.soundMuted ? 'Unmute Sound track' : 'Mute Sound track'}
-              onClick={() => onUpdateTrackPrefs({ soundMuted: !prefs.soundMuted })}
-              className="text-zinc-400 hover:text-white"
-            >
-              {prefs.soundMuted ? (
-                <VolumeX className="w-3.5 h-3.5 text-red-400" />
-              ) : (
-                <Volume2 className="w-3.5 h-3.5" />
+            <div className="flex items-center gap-1 shrink-0">
+              {onAttachAudioFile && (
+                <label
+                  title={hasAudioTrack ? 'Replace audio track' : 'Add audio track'}
+                  aria-label={hasAudioTrack ? 'Replace audio track' : 'Add audio track'}
+                  className="cursor-pointer p-0.5 rounded hover:bg-white/10 text-zinc-400 hover:text-[#c8f53b]"
+                >
+                  <Upload className="w-3 h-3" />
+                  <input
+                    type="file"
+                    accept="audio/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) onAttachAudioFile(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
               )}
-            </button>
+              <button
+                type="button"
+                aria-label={prefs.soundMuted ? 'Unmute Sound track' : 'Mute Sound track'}
+                onClick={() => onUpdateTrackPrefs({ soundMuted: !prefs.soundMuted })}
+                className="text-zinc-400 hover:text-white"
+              >
+                {prefs.soundMuted ? (
+                  <VolumeX className="w-3.5 h-3.5 text-red-400" />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
           </div>
 
           <div className="h-6 px-2.5 flex items-center gap-1.5 border-b border-white/5 shrink-0">
@@ -507,29 +589,77 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
               ))}
             </div>
 
-            {/* 1. Video Filmstrip Row */}
+            {/* 1. Video Filmstrip Row (supports adding or dropping a video later while keeping audio) */}
             <div
+              data-testid="timeline-video-track"
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragOverVideo(true);
+              }}
+              onDragLeave={() => setIsDragOverVideo(false)}
+              onDrop={handleVideoDrop}
               onPointerDown={startScrub}
-              className={`h-7 border-b border-white/5 relative flex items-center overflow-hidden cursor-ew-resize touch-none ${
-                prefs.videoVisible ? 'opacity-100' : 'opacity-35'
-              }`}
+              className={`h-7 border-b border-white/5 relative flex items-center overflow-hidden cursor-ew-resize touch-none transition ${
+                isDragOverVideo ? 'bg-[#c8f53b]/15' : ''
+              } ${prefs.videoVisible ? 'opacity-100' : 'opacity-35'}`}
             >
-              <div
-                className="h-5 rounded-md border border-white/10 overflow-hidden flex pointer-events-none"
-                style={{ width: Math.max(120, duration * pxPerSec) }}
-              >
-                {Array.from({
-                  length: Math.max(8, Math.ceil((duration * pxPerSec) / 38)),
-                }).map((_, idx) => (
-                  <img
-                    key={idx}
-                    src={filmstripThumb}
-                    alt=""
-                    loading="lazy"
-                    className="w-10 h-full object-cover border-r border-black/40 shrink-0 opacity-80"
-                  />
-                ))}
-              </div>
+              {!hasVideoTrack && hasAudioTrack ? (
+                <div
+                  className="h-5 rounded-md border border-dashed border-[#c8f53b]/45 bg-[#c8f53b]/[0.07] flex items-center px-1.5 gap-2"
+                  style={{ width: Math.max(240, duration * pxPerSec) }}
+                >
+                  <label
+                    data-testid="timeline-track-add-video"
+                    onPointerDown={(ev) => ev.stopPropagation()}
+                    className="cursor-pointer inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#c8f53b] text-black text-[10px] font-bold hover:brightness-105 transition shrink-0"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Add video</span>
+                    <input
+                      type="file"
+                      accept="video/*"
+                      data-testid="timeline-track-add-video-input"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) onAttachVideoFile(f);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                  <span className="text-[10px] text-zinc-400 truncate pointer-events-none">
+                    Optional — add or drop a video here while keeping your audio &amp; captions
+                  </span>
+                </div>
+              ) : (
+                <div
+                  className="h-5 rounded-md border border-white/10 overflow-hidden flex items-center relative pointer-events-none bg-zinc-900/70"
+                  style={{ width: Math.max(120, duration * pxPerSec) }}
+                >
+                  {filmstripThumb ? (
+                    Array.from({
+                      length: Math.max(8, Math.ceil((duration * pxPerSec) / 38)),
+                    }).map((_, idx) => (
+                      <img
+                        key={idx}
+                        src={filmstripThumb}
+                        alt=""
+                        loading="lazy"
+                        className="w-10 h-full object-cover border-r border-black/40 shrink-0 opacity-80"
+                      />
+                    ))
+                  ) : (
+                    <span className="px-2 text-[10px] text-zinc-300 truncate">
+                      Video · {videoFileName || 'Attached video'}
+                    </span>
+                  )}
+                  {videoFileName && (
+                    <span className="absolute left-1.5 top-0.5 px-1.5 rounded bg-black/75 text-[9px] font-medium text-white truncate max-w-[180px]">
+                      {videoFileName}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* 2. Effects Drop & Display Row */}
@@ -613,20 +743,36 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
 
             {/* 4. Sound Waveform Row */}
             <div
+              data-testid="timeline-sound-track"
               onPointerDown={startScrub}
               className={`h-7 border-b border-white/5 relative flex items-center gap-[3px] px-1 cursor-ew-resize touch-none ${
                 prefs.soundMuted ? 'opacity-30' : ''
               }`}
             >
-              {Array.from({ length: waveformCount }).map((_, i) => (
-                <div
-                  key={i}
-                  className="w-[3px] bg-zinc-400/70 rounded-full shrink-0 pointer-events-none"
-                  style={{
-                    height: `${24 + Math.abs(Math.sin(i * 0.45) * 62 + ((i * 19) % 14))}%`,
-                  }}
-                />
-              ))}
+              {hasAudioTrack && audioFileName && (
+                <div className="absolute inset-y-0 left-1.5 z-10 flex items-center pointer-events-none">
+                  <span className="px-1.5 py-0.5 rounded bg-black/85 border border-[#c8f53b]/40 text-[9px] font-medium text-[#c8f53b] truncate max-w-[180px]">
+                    Audio · {audioFileName}
+                  </span>
+                </div>
+              )}
+              {Array.from({ length: waveformCount }).map((_, i) => {
+                const barFrac =
+                  waveformBars && waveformBars.length > 0
+                    ? waveformBars[Math.floor((i / waveformCount) * waveformBars.length)] ?? 0.35
+                    : 0.24 + Math.abs(Math.sin(i * 0.45) * 0.62 + ((i * 19) % 14) * 0.01);
+                return (
+                  <div
+                    key={i}
+                    className={`w-[3px] rounded-full shrink-0 pointer-events-none ${
+                      hasAudioTrack ? 'bg-[#c8f53b]/75' : 'bg-zinc-400/70'
+                    }`}
+                    style={{
+                      height: `${Math.round(Math.max(18, Math.min(92, barFrac * 92)))}%`,
+                    }}
+                  />
+                );
+              })}
             </div>
 
             {/* 5. Music Row */}

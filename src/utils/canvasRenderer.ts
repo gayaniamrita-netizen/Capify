@@ -794,6 +794,51 @@ export function drawCaptionLineOnCanvas(
   ctx.restore();
 }
 
+export function drawAudioStageScene(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  t: number,
+  accentHex = '#c8f53b'
+) {
+  ctx.save();
+  const bg = ctx.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, '#0a0b10');
+  bg.addColorStop(0.55, '#11131d');
+  bg.addColorStop(1, '#07080c');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  const glowColor = accentHex.startsWith('#') ? accentHex : '#c8f53b';
+  const rad = ctx.createRadialGradient(w * 0.5, h * 0.42, 12, w * 0.5, h * 0.42, w * 0.52);
+  rad.addColorStop(0, hexToRgba(glowColor, 0.16));
+  rad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = rad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle ambient equalizer bars in upper/mid stage behind captions
+  const barCount = 28;
+  const totalBarsW = w * 0.62;
+  const barSlot = totalBarsW / barCount;
+  const barW = Math.max(2, barSlot * 0.48);
+  const startX = (w - totalBarsW) / 2;
+  const centerY = h * 0.38;
+
+  for (let i = 0; i < barCount; i++) {
+    const wave =
+      0.28 +
+      0.42 * Math.abs(Math.sin(t * 2.4 + i * 0.48)) +
+      0.22 * Math.abs(Math.cos(t * 3.8 - i * 0.31));
+    const bell = 1 - Math.abs(i - (barCount - 1) / 2) / (barCount * 0.62);
+    const barH = Math.max(8, h * 0.16 * wave * Math.max(0.28, bell));
+    ctx.fillStyle = hexToRgba(glowColor, 0.24 + bell * 0.22);
+    ctx.beginPath();
+    ctx.roundRect(startX + i * barSlot, centerY - barH / 2, barW, barH, barW / 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 export function drawEditorFrame(
   canvas: HTMLCanvasElement,
   project: Project,
@@ -801,7 +846,8 @@ export function drawEditorFrame(
   videoEl: HTMLVideoElement | null,
   hasVideoFile: boolean,
   bgOverride: 'green' | 'blue' | null = null,
-  sampleBgImage: HTMLImageElement | null = null
+  sampleBgImage: HTMLImageElement | null = null,
+  hasAudioFile = false
 ) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -820,6 +866,8 @@ export function drawEditorFrame(
         videoEl.videoHeight
       )
   );
+
+  const audioOnlyNoVideo = Boolean(hasAudioFile && !hasVisualVideo);
 
   // Effects move the picture; captions stay put!
   const fxTransform = computeVideoEffectTransform(project.videoEffects, time);
@@ -863,6 +911,8 @@ export function drawEditorFrame(
       dy = (h - dh) / 2;
     }
     ctx.drawImage(videoEl, dx, dy, dw, dh);
+  } else if (audioOnlyNoVideo) {
+    drawAudioStageScene(ctx, w, h, time, project.style?.activeColor);
   } else if (sampleBgImage && sampleBgImage.complete && sampleBgImage.naturalWidth > 0) {
     drawHeroCookingScene(ctx, w, h, time, sampleBgImage);
   } else {
@@ -919,6 +969,7 @@ export function drawEditorFrame(
     (resolvedBaseStyle.behindPerson || activePrimaryLine.behindPerson) &&
     !bgOverride &&
     !hasVisualVideo &&
+    !audioOnlyNoVideo &&
     !(sampleBgImage && sampleBgImage.complete && sampleBgImage.naturalWidth > 0);
 
   if (behindActive && activePrimaryLine) {
@@ -944,6 +995,7 @@ export function drawEditorFrame(
       videoVisible &&
       !bgOverride &&
       !hasVisualVideo &&
+      !audioOnlyNoVideo &&
       !(sampleBgImage && sampleBgImage.complete && sampleBgImage.naturalWidth > 0)
     ) {
       drawStylizedScene(ctx, w, h, time, true);

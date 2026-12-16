@@ -29,9 +29,11 @@ import {
   loadSavedAiSettings,
   saveAiSettingsToDevice,
 } from './utils/aiProviderConfig';
+import { isAudioMimeOrName } from './utils/mediaSlots';
 import {
   deleteProjectMedia,
   listProjectMediaPreviews,
+  removeProjectMediaSlot,
   saveProjectMedia,
   type ProjectMediaPreview,
 } from './utils/projectMediaStore';
@@ -111,6 +113,7 @@ function CapifyAppContent() {
   });
   const [editorMode, setEditorMode] = useState<EditorMode>('quick');
   const [pendingVideoUrl, setPendingVideoUrl] = useState<string | null>(null);
+  const [pendingAudioUrl, setPendingAudioUrl] = useState<string | null>(null);
   const [pendingFileToTranscribe, setPendingFileToTranscribe] =
     useState<File | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -310,11 +313,31 @@ function CapifyAppContent() {
     setAccountModalSection('account');
   };
 
-  const persistMediaForProject = async (projectId: string, file: File) => {
-    const preview = await saveProjectMedia(projectId, file);
+  const persistMediaForProject = async (
+    projectId: string,
+    file: File,
+    slot: 'video' | 'audio' | 'auto' = 'auto'
+  ) => {
+    const preview = await saveProjectMedia(projectId, file, { slot });
     if (preview) {
       setMediaPreviews((prev) => ({ ...prev, [projectId]: preview }));
     }
+  };
+
+  const removeMediaSlotForProject = async (
+    projectId: string,
+    slot: 'video' | 'audio'
+  ) => {
+    const preview = await removeProjectMediaSlot(projectId, slot);
+    setMediaPreviews((prev) => {
+      const next = { ...prev };
+      if (preview) {
+        next[projectId] = preview;
+      } else {
+        delete next[projectId];
+      }
+      return next;
+    });
   };
 
   const handleOpenSample = (mode: EditorMode = 'quick', lookId?: string) => {
@@ -359,6 +382,7 @@ function CapifyAppContent() {
     }
     setCurrentProjectId(sample.id);
     setPendingVideoUrl(null);
+    setPendingAudioUrl(null);
     setEditorMode(mode);
     setView('editor');
   };
@@ -366,7 +390,7 @@ function CapifyAppContent() {
   const handleCreateFromLines = (
     lines: CaptionLine[],
     title: string,
-    videoUrl?: string,
+    mediaUrl?: string,
     mediaFile?: File
   ) => {
     const proj = createDefaultProject(title, lines.length ? lines : undefined);
@@ -374,16 +398,26 @@ function CapifyAppContent() {
     if (userRef.current) {
       void saveProjectToCloud(userRef.current.uid, proj).catch(() => {});
     }
+    const isAudioOnly = mediaFile
+      ? isAudioMimeOrName(mediaFile.type, mediaFile.name)
+      : false;
     if (mediaFile) {
-      void persistMediaForProject(proj.id, mediaFile);
+      void persistMediaForProject(
+        proj.id,
+        mediaFile,
+        isAudioOnly ? 'audio' : 'video'
+      );
     }
     setCurrentProjectId(proj.id);
-    setPendingVideoUrl(videoUrl || null);
+    setPendingVideoUrl(!isAudioOnly ? mediaUrl || null : null);
+    setPendingAudioUrl(isAudioOnly ? mediaUrl || null : null);
     setEditorMode('quick');
     setView('editor');
     showToast(
       lines.length
-        ? `Opened "${title}" with ${lines.length} timed lines`
+        ? isAudioOnly
+          ? `Opened "${title}" (${lines.length} lines · audio track)`
+          : `Opened "${title}" with ${lines.length} timed lines`
         : `Opened "${title}" in editor`
     );
   };
@@ -449,12 +483,14 @@ function CapifyAppContent() {
           project={currentProject}
           initialMode={editorMode}
           initialVideoUrl={pendingVideoUrl}
+          initialAudioUrl={pendingAudioUrl}
           mediaPreview={mediaPreviews[currentProject.id]}
           aiSettings={aiSettings}
           onUpdateAiSettings={handleSaveAiSettings}
           onOpenAiSettings={() => setAccountModalSection('ai')}
           onUpdateProject={handleUpdateProject}
           onMediaAttached={persistMediaForProject}
+          onMediaSlotRemoved={removeMediaSlotForProject}
           onExit={() => setView('home')}
           onOpenLive={() => setView('live')}
           onToast={showToast}
@@ -514,6 +550,7 @@ function CapifyAppContent() {
                 requireGoogleForEditor(() => {
                   setCurrentProjectId(id);
                   setPendingVideoUrl(null);
+                  setPendingAudioUrl(null);
                   setEditorMode('quick');
                   setView('editor');
                 })

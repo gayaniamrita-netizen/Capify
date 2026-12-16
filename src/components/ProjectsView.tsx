@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Cloud, Film, Pause, Play, Trash2 } from 'lucide-react';
+import { AudioLines, Cloud, Film, Pause, Play, Trash2 } from 'lucide-react';
 import { normalizeSinhalaText } from '../../shared/sinhalaNormalizer';
 import { DEFAULT_SAMPLE_PROJECT_NAME } from '../constants/looks';
 import { SITE_MEDIA } from '../constants/mediaAssets';
 import { computeProjectDuration } from '../utils/captions';
+import { resolveStoredMediaSlots } from '../utils/mediaSlots';
 import { loadProjectMedia, type ProjectMediaPreview } from '../utils/projectMediaStore';
 import { formatTime } from '../utils/sinhala';
 import type { AppView, CapifyUser, Project } from '../types/capify';
@@ -31,6 +32,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 }) => {
   const [previewingId, setPreviewingId] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewKind, setPreviewKind] = useState<'video' | 'audio'>('video');
   const activeUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -42,7 +44,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     };
   }, []);
 
-  const toggleInlineVideoPreview = async (projectId: string) => {
+  const toggleInlineMediaPreview = async (projectId: string) => {
     if (previewingId === projectId) {
       if (activeUrlRef.current) {
         URL.revokeObjectURL(activeUrlRef.current);
@@ -54,14 +56,17 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     }
 
     const media = await loadProjectMedia(projectId);
-    if (!media?.blob) return;
+    const slots = resolveStoredMediaSlots(media);
+    const target = slots.video || slots.audio;
+    if (!target?.blob) return;
 
     if (activeUrlRef.current) {
       URL.revokeObjectURL(activeUrlRef.current);
       activeUrlRef.current = null;
     }
-    const nextUrl = URL.createObjectURL(media.blob);
+    const nextUrl = URL.createObjectURL(target.blob);
     activeUrlRef.current = nextUrl;
+    setPreviewKind(slots.video ? 'video' : 'audio');
     setPreviewUrl(nextUrl);
     setPreviewingId(projectId);
   };
@@ -93,7 +98,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             + From script / SRT
           </button>
           <label className="cursor-pointer px-4 py-2 rounded-full bg-[#c8f53b] text-black font-bold text-sm hover:brightness-105 transition">
-            + New video project
+            + New video / audio
             <input
               type="file"
               accept="video/*,audio/*"
@@ -137,6 +142,14 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             .map((w) => normalizeSinhalaText(w.text))
             .join(' ');
           const hasUploadedThumb = Boolean(media?.thumbnailDataUrl);
+          const isAudioOnly = Boolean(media?.hasAudio && !media?.hasVideo);
+          const badgeLabel = media
+            ? media.hasVideo && media.hasAudio
+              ? `Video + Audio · ${media.videoFileName || media.fileName}`
+              : isAudioOnly
+                ? `Audio only · ${media.audioFileName || media.fileName}`
+                : `Saved video · ${media.fileName}`
+            : null;
 
           return (
             <div
@@ -144,9 +157,9 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               data-testid={`project-card-${p.id}`}
               className="glass rounded-2xl overflow-hidden flex flex-col justify-between hover:border-[#c8f53b]/40 transition group"
             >
-              {/* Video / Caption Thumbnail Preview */}
+              {/* Video / Audio Thumbnail Preview */}
               <div className="relative aspect-video bg-zinc-950 border-b border-white/10 overflow-hidden">
-                {isPlayingPreview && previewUrl ? (
+                {isPlayingPreview && previewUrl && previewKind === 'video' ? (
                   <video
                     src={previewUrl}
                     autoPlay
@@ -155,12 +168,34 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     playsInline
                     className="w-full h-full object-cover"
                   />
+                ) : isPlayingPreview && previewUrl && previewKind === 'audio' ? (
+                  <div
+                    className="w-full h-full flex flex-col items-center justify-center gap-2 px-4 text-center"
+                    style={{
+                      background: `radial-gradient(circle at 50% 45%, ${p.style?.activeColor || '#c8f53b'}28, #09090b 75%)`,
+                    }}
+                  >
+                    <audio src={previewUrl} autoPlay loop />
+                    <AudioLines className="w-8 h-8 text-[#c8f53b] animate-pulse" />
+                  </div>
                 ) : hasUploadedThumb ? (
                   <img
                     src={media.thumbnailDataUrl}
                     alt={`${p.name} video preview`}
                     className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
                   />
+                ) : isAudioOnly ? (
+                  <div
+                    className="w-full h-full flex flex-col items-center justify-center gap-1.5 px-4 text-center"
+                    style={{
+                      background: `radial-gradient(circle at 50% 35%, ${p.style?.activeColor || '#c8f53b'}24, #09090b 75%)`,
+                    }}
+                  >
+                    <AudioLines className="w-8 h-8 text-[#c8f53b]/80" />
+                    <span className="text-[11px] text-zinc-400">
+                      Audio track ready · Add video in Editor
+                    </span>
+                  </div>
                 ) : p.name === DEFAULT_SAMPLE_PROJECT_NAME ? (
                   <img
                     src={SITE_MEDIA.heroKitchen.webp}
@@ -181,11 +216,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
                 <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-black/20 pointer-events-none" />
 
-                {/* Top row: Saved video badge + delete */}
+                {/* Top row: Saved media badge + delete */}
                 <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2">
-                  {media ? (
-                    <span className="px-2 py-0.5 rounded-md bg-black/75 border border-white/15 text-[10px] font-semibold text-[#c8f53b] truncate max-w-[70%]">
-                      Saved video · {media.fileName}
+                  {badgeLabel ? (
+                    <span className="px-2 py-0.5 rounded-md bg-black/75 border border-white/15 text-[10px] font-semibold text-[#c8f53b] truncate max-w-[75%]">
+                      {badgeLabel}
                     </span>
                   ) : (
                     <span className="px-2 py-0.5 rounded-md bg-black/65 border border-white/10 text-[10px] font-mono text-zinc-300">
@@ -203,15 +238,15 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   </button>
                 </div>
 
-                {/* Inline Video Play/Pause Preview Toggle for saved videos */}
+                {/* Inline Media Play/Pause Preview Toggle */}
                 {media && (
                   <button
                     type="button"
-                    onClick={() => void toggleInlineVideoPreview(p.id)}
+                    onClick={() => void toggleInlineMediaPreview(p.id)}
                     aria-label={
                       isPlayingPreview
-                        ? `Stop video preview for ${p.name}`
-                        : `Play video preview for ${p.name}`
+                        ? `Stop media preview for ${p.name}`
+                        : `Play media preview for ${p.name}`
                     }
                     className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-black/70 hover:bg-[#c8f53b] text-white hover:text-black border border-white/25 flex items-center justify-center transition shadow-lg"
                   >

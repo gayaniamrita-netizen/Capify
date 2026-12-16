@@ -82,7 +82,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
               <label className="w-full sm:w-auto cursor-pointer px-5 py-3 rounded-full glass hover:bg-white/10 text-white font-semibold text-sm transition flex items-center justify-center gap-2 min-h-[44px] whitespace-nowrap shrink-0">
                 <Upload className="w-4 h-4 text-[#c8f53b] shrink-0" />
-                <span>Upload media</span>
+                <span>Upload video or audio</span>
                 <input
                   type="file"
                   accept="video/*,audio/*"

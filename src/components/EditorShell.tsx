@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  AudioLines,
   ChevronLeft,
   ChevronRight,
   Clapperboard,
@@ -19,6 +20,7 @@ import {
   Palette,
   Pause,
   Play,
+  Plus,
   Rewind,
   Rows3,
   Shuffle,
@@ -119,6 +121,12 @@ import { CustomStyleBuilderModal } from './studio/CustomStyleBuilderModal';
 import { StudioTimeline } from './studio/StudioTimeline';
 import { ProjectFilesPanel } from './studio/ProjectFilesPanel';
 import { SITE_MEDIA } from '../constants/mediaAssets';
+import {
+  computeSyncedVideoTime,
+  downsampleWaveformBars,
+  isAudioMimeOrName,
+  resolveStoredMediaSlots,
+} from '../utils/mediaSlots';
 import { loadProjectMedia, type ProjectMediaPreview } from '../utils/projectMediaStore';
 import type {
   AiProviderSettings,
@@ -142,12 +150,21 @@ interface EditorShellProps {
   project: Project;
   initialMode: EditorMode;
   initialVideoUrl?: string | null;
+  initialAudioUrl?: string | null;
   mediaPreview?: ProjectMediaPreview;
   aiSettings: AiProviderSettings;
   onUpdateAiSettings?: (next: AiProviderSettings) => void;
   onOpenAiSettings?: () => void;
   onUpdateProject: (updated: Project) => void;
-  onMediaAttached?: (projectId: string, file: File) => void | Promise<void>;
+  onMediaAttached?: (
+    projectId: string,
+    file: File,
+    slot?: 'video' | 'audio' | 'auto'
+  ) => void | Promise<void>;
+  onMediaSlotRemoved?: (
+    projectId: string,
+    slot: 'video' | 'audio'
+  ) => void | Promise<void>;
   onExit: () => void;
   onOpenLive: () => void;
   onToast: (msg: string, type?: 'info' | 'error') => void;
@@ -176,12 +193,14 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   project,
   initialMode,
   initialVideoUrl = null,
+  initialAudioUrl = null,
   mediaPreview,
   aiSettings,
   onUpdateAiSettings,
   onOpenAiSettings,
   onUpdateProject,
   onMediaAttached,
+  onMediaSlotRemoved,
   onExit,
   onOpenLive,
   onToast,
@@ -221,6 +240,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   const [volume, setVolume] = useState(0.8);
   const [muted, setMuted] = useState(false);
   const [videoUrl, setVideoUrl] = useState<string | null>(initialVideoUrl);
+  const [audioUrl, setAudioUrl] = useState<string | null>(initialAudioUrl);
+  const [waveformBars, setWaveformBars] = useState<number[] | undefined>(undefined);
   const [showExport, setShowExport] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [savedCustomLooks, setSavedCustomLooks] = useState<CaptionLook[]>(() =>
@@ -246,8 +267,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const sampleBgRef = useRef<HTMLImageElement | null>(null);
-  const ownedBlobUrlRef = useRef<string | null>(null);
+  const ownedVideoBlobUrlRef = useRef<string | null>(null);
+  const ownedAudioBlobUrlRef = useRef<string | null>(null);
   const preBuilderSnapshotRef = useRef<{
     lookId: string;
     style: ProjectStyle;
@@ -274,19 +297,20 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   }, []);
 
   useEffect(() => {
-    setDuration(
-      computeProjectDuration(
-        project.lines,
-        videoRef.current?.duration || mediaPreview?.durationSec || 0
-      )
+    const mediaDur = Math.max(
+      Number.isFinite(videoRef.current?.duration) ? videoRef.current?.duration || 0 : 0,
+      Number.isFinite(audioRef.current?.duration) ? audioRef.current?.duration || 0 : 0,
+      mediaPreview?.durationSec || 0
     );
+    setDuration(computeProjectDuration(project.lines, mediaDur));
   }, [project.lines, mediaPreview?.durationSec]);
 
-  // Restore saved uploaded video from IndexedDB when reopening a project
+  // Restore saved uploaded video & audio slots from IndexedDB when reopening a project
   useEffect(() => {
     let active = true;
-    if (initialVideoUrl) {
-      setVideoUrl(initialVideoUrl);
+    if (initialVideoUrl || initialAudioUrl) {
+      if (initialVideoUrl) setVideoUrl(initialVideoUrl);
+      if (initialAudioUrl) setAudioUrl(initialAudioUrl);
       return () => {
         active = false;
       };
@@ -295,32 +319,51 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     void (async () => {
       const saved = await loadProjectMedia(project.id);
       if (!active) return;
-      if (ownedBlobUrlRef.current) {
-        URL.revokeObjectURL(ownedBlobUrlRef.current);
-        ownedBlobUrlRef.current = null;
+      if (ownedVideoBlobUrlRef.current) {
+        URL.revokeObjectURL(ownedVideoBlobUrlRef.current);
+        ownedVideoBlobUrlRef.current = null;
       }
-      if (saved?.blob) {
-        const nextUrl = URL.createObjectURL(saved.blob);
-        ownedBlobUrlRef.current = nextUrl;
-        setVideoUrl(nextUrl);
-        if (saved.durationSec > 0) {
-          setDuration(computeProjectDuration(projectRef.current.lines, saved.durationSec));
-        }
+      if (ownedAudioBlobUrlRef.current) {
+        URL.revokeObjectURL(ownedAudioBlobUrlRef.current);
+        ownedAudioBlobUrlRef.current = null;
+      }
+
+      const slots = resolveStoredMediaSlots(saved);
+      if (slots.video?.blob) {
+        const nextV = URL.createObjectURL(slots.video.blob);
+        ownedVideoBlobUrlRef.current = nextV;
+        setVideoUrl(nextV);
       } else {
         setVideoUrl(null);
+      }
+
+      if (slots.audio?.blob) {
+        const nextA = URL.createObjectURL(slots.audio.blob);
+        ownedAudioBlobUrlRef.current = nextA;
+        setAudioUrl(nextA);
+      } else {
+        setAudioUrl(null);
+      }
+
+      if (slots.durationSec > 0) {
+        setDuration(computeProjectDuration(projectRef.current.lines, slots.durationSec));
       }
     })();
 
     return () => {
       active = false;
     };
-  }, [project.id, initialVideoUrl]);
+  }, [project.id, initialVideoUrl, initialAudioUrl]);
 
   useEffect(() => {
     return () => {
-      if (ownedBlobUrlRef.current) {
-        URL.revokeObjectURL(ownedBlobUrlRef.current);
-        ownedBlobUrlRef.current = null;
+      if (ownedVideoBlobUrlRef.current) {
+        URL.revokeObjectURL(ownedVideoBlobUrlRef.current);
+        ownedVideoBlobUrlRef.current = null;
+      }
+      if (ownedAudioBlobUrlRef.current) {
+        URL.revokeObjectURL(ownedAudioBlobUrlRef.current);
+        ownedAudioBlobUrlRef.current = null;
       }
     };
   }, []);
@@ -341,12 +384,40 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   const effectiveAudioMuted =
     muted || Boolean(project.trackPrefs?.soundMuted);
 
+  // Extract real waveform peaks whenever the primary audio or video track changes
+  useEffect(() => {
+    const src = audioUrl || videoUrl;
+    if (!src) {
+      setWaveformBars(undefined);
+      return;
+    }
+    let cancelled = false;
+    void extractMonoPcmFromUrl(src)
+      .then((pcm) => {
+        if (!cancelled && pcm && pcm.samples.length > 0) {
+          setWaveformBars(downsampleWaveformBars(pcm.samples, 110));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [audioUrl, videoUrl]);
+
   useEffect(() => {
     const v = videoRef.current;
-    if (!v) return;
-    v.muted = effectiveAudioMuted;
-    v.volume = effectiveAudioMuted ? 0 : volume;
-  }, [effectiveAudioMuted, volume, videoUrl]);
+    if (v) {
+      // When a dedicated voice/audio track exists, mute visual video so original voice plays cleanly
+      const muteVideo = effectiveAudioMuted || Boolean(audioUrl);
+      v.muted = muteVideo;
+      v.volume = muteVideo ? 0 : volume;
+    }
+    const a = audioRef.current;
+    if (a) {
+      a.muted = effectiveAudioMuted;
+      a.volume = effectiveAudioMuted ? 0 : volume;
+    }
+  }, [effectiveAudioMuted, volume, videoUrl, audioUrl]);
 
   useEffect(() => {
     const v = videoRef.current;
@@ -360,19 +431,27 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     }
 
     v.src = videoUrl;
-    v.muted = effectiveAudioMuted;
-    v.volume = effectiveAudioMuted ? 0 : volume;
+    const muteVideo = effectiveAudioMuted || Boolean(audioUrl);
+    v.muted = muteVideo;
+    v.volume = muteVideo ? 0 : volume;
     v.load();
 
     v.onloadedmetadata = () => {
+      const aDur =
+        audioRef.current && Number.isFinite(audioRef.current.duration)
+          ? audioRef.current.duration
+          : 0;
       const nextDuration = computeProjectDuration(
         projectRef.current.lines,
-        v.duration || 0
+        Math.max(v.duration || 0, aDur)
       );
       setDuration(nextDuration);
       if (Number.isFinite(v.duration) && v.duration > 0) {
-        const clamped = Math.min(timeRef.current, Math.max(0, v.duration - 0.05));
-        v.currentTime = clamped;
+        v.currentTime = computeSyncedVideoTime(
+          timeRef.current,
+          v.duration,
+          Boolean(audioUrl)
+        );
       }
       redraw();
     };
@@ -382,7 +461,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     };
 
     const onSeeked = () => {
-      redraw(v.currentTime);
+      redraw(audioUrl && audioRef.current ? timeRef.current : v.currentTime);
     };
     v.addEventListener('seeked', onSeeked);
 
@@ -395,6 +474,45 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [videoUrl]);
 
+  useEffect(() => {
+    const a = audioRef.current;
+    if (!a) return;
+
+    if (!audioUrl) {
+      a.pause();
+      a.removeAttribute('src');
+      a.load();
+      return;
+    }
+
+    a.src = audioUrl;
+    a.muted = effectiveAudioMuted;
+    a.volume = effectiveAudioMuted ? 0 : volume;
+    a.load();
+
+    a.onloadedmetadata = () => {
+      const vDur =
+        videoRef.current && Number.isFinite(videoRef.current.duration)
+          ? videoRef.current.duration
+          : 0;
+      const nextDuration = computeProjectDuration(
+        projectRef.current.lines,
+        Math.max(a.duration || 0, vDur)
+      );
+      setDuration(nextDuration);
+      if (Number.isFinite(a.duration) && a.duration > 0) {
+        a.currentTime = Math.min(timeRef.current, Math.max(0, a.duration - 0.05));
+      }
+      redraw();
+    };
+
+    return () => {
+      a.pause();
+      a.onloadedmetadata = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audioUrl]);
+
   const redraw = (t = timeRef.current) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -405,7 +523,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       videoRef.current,
       Boolean(videoUrl),
       null,
-      sampleBgRef.current
+      sampleBgRef.current,
+      Boolean(audioUrl)
     );
   };
 
@@ -414,7 +533,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       redraw(currentTime);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, currentTime, videoUrl, playing]);
+  }, [project, currentTime, videoUrl, audioUrl, playing]);
 
   useEffect(() => {
     if (typeof document === 'undefined' || !document.fonts?.load) return;
@@ -455,18 +574,33 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       const dt = (now - lastTs) / 1000;
       lastTs = now;
       const v = videoRef.current;
+      const a = audioRef.current;
       let nextTime = timeRef.current + dt;
 
-      if (videoUrl && v && !v.paused && !v.ended) {
+      if (audioUrl && a && !a.paused && !a.ended) {
+        nextTime = a.currentTime;
+      } else if (videoUrl && v && !v.paused && !v.ended) {
         nextTime = v.currentTime;
+      }
+
+      if (audioUrl && videoUrl && v && Number.isFinite(v.duration) && v.duration > 0.25 && v.ended && nextTime < duration - 0.1) {
+        v.currentTime = computeSyncedVideoTime(nextTime, v.duration, true);
+        v.play().catch(() => {});
       }
 
       if (nextTime >= duration) {
         nextTime = 0;
+        if (audioUrl && a) {
+          a.currentTime = 0;
+          a.muted = effectiveAudioMuted;
+          a.volume = effectiveAudioMuted ? 0 : volume;
+          a.play().catch(() => {});
+        }
         if (videoUrl && v) {
           v.currentTime = 0;
-          v.muted = effectiveAudioMuted;
-          v.volume = effectiveAudioMuted ? 0 : volume;
+          const muteVideo = effectiveAudioMuted || Boolean(audioUrl);
+          v.muted = muteVideo;
+          v.volume = muteVideo ? 0 : volume;
           v.play().catch(() => {});
         }
       }
@@ -496,6 +630,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     playing,
     duration,
     videoUrl,
+    audioUrl,
     project.style.musicTrack,
     project.trackPrefs?.musicMuted,
     volume,
@@ -546,29 +681,65 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     const clamped = Math.max(0, Math.min(duration, t));
     timeRef.current = clamped;
     setCurrentTime(clamped);
+    if (audioUrl && audioRef.current && Number.isFinite(audioRef.current.duration)) {
+      audioRef.current.currentTime = Math.min(clamped, audioRef.current.duration);
+    }
     if (videoUrl && videoRef.current && Number.isFinite(videoRef.current.duration)) {
-      videoRef.current.currentTime = Math.min(clamped, videoRef.current.duration);
+      videoRef.current.currentTime = computeSyncedVideoTime(
+        clamped,
+        videoRef.current.duration,
+        Boolean(audioUrl)
+      );
     }
   };
 
   const togglePlay = () => {
     const next = !playing;
+    const targetTime = timeRef.current >= duration - 0.05 ? 0 : timeRef.current;
+
+    if (audioUrl && audioRef.current) {
+      const a = audioRef.current;
+      if (next) {
+        a.muted = effectiveAudioMuted;
+        a.volume = effectiveAudioMuted ? 0 : volume;
+        a.currentTime =
+          Number.isFinite(a.duration) && a.duration > 0
+            ? Math.min(targetTime, a.duration)
+            : targetTime;
+        const ap = a.play();
+        if (ap && typeof ap.catch === 'function') {
+          ap.catch(() => {
+            setPlaying(false);
+            onToast('Tap Play again to enable audio', 'error');
+          });
+        }
+      } else {
+        a.pause();
+      }
+    }
+
     if (videoUrl && videoRef.current) {
       const v = videoRef.current;
       if (next) {
-        v.muted = effectiveAudioMuted;
-        v.volume = effectiveAudioMuted ? 0 : volume;
-        const targetTime = timeRef.current >= duration - 0.05 ? 0 : timeRef.current;
+        const muteVideo = effectiveAudioMuted || Boolean(audioUrl);
+        v.muted = muteVideo;
+        v.volume = muteVideo ? 0 : volume;
         if (Number.isFinite(v.duration) && v.duration > 0) {
-          v.currentTime = Math.min(targetTime, v.duration);
+          v.currentTime = computeSyncedVideoTime(
+            targetTime,
+            v.duration,
+            Boolean(audioUrl)
+          );
         } else {
           v.currentTime = targetTime;
         }
         const playPromise = v.play();
         if (playPromise && typeof playPromise.catch === 'function') {
           playPromise.catch(() => {
-            setPlaying(false);
-            onToast('Tap Play again to enable audio', 'error');
+            if (!audioUrl) {
+              setPlaying(false);
+              onToast('Tap Play again to enable audio', 'error');
+            }
           });
         }
       } else {
@@ -603,8 +774,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     setAnalyzingVoice(true);
     try {
       let baseLines = activeProj.lines;
-      if (videoUrl) {
-        const pcm = await extractMonoPcmFromUrl(videoUrl);
+      const speechSourceUrl = audioUrl || videoUrl;
+      if (speechSourceUrl) {
+        const pcm = await extractMonoPcmFromUrl(speechSourceUrl);
         if (pcm) {
           baseLines = analyzeAudioPcmForWords(pcm.samples, pcm.sampleRate, baseLines);
         }
@@ -665,7 +837,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         lineOverrides: {},
         wordOverrides: {},
       });
-      if (videoUrl) {
+      if (audioUrl || videoUrl) {
         void runVoiceEmphasisAnalysis(nextStyle.cyanRiseSensitivity, false);
       }
     } else {
@@ -1021,8 +1193,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       let synced = activeProj.lines;
       let usedAudio = false;
 
-      if (videoUrl) {
-        const pcm = await extractMonoPcmFromUrl(videoUrl);
+      const speechSourceUrl = audioUrl || videoUrl;
+      if (speechSourceUrl) {
+        const pcm = await extractMonoPcmFromUrl(speechSourceUrl);
         if (pcm && pcm.samples.length > 0) {
           synced = alignCaptionLinesToAudioPcm(
             activeProj.lines,
@@ -1237,18 +1410,73 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     setSelectedLineId(newId);
   };
 
-  const handleImportMediaFile = (f: File) => {
+  const handleImportVideoFile = (f: File) => {
     setPlaying(false);
     videoRef.current?.pause();
-    if (ownedBlobUrlRef.current) {
-      URL.revokeObjectURL(ownedBlobUrlRef.current);
-      ownedBlobUrlRef.current = null;
+    audioRef.current?.pause();
+    if (ownedVideoBlobUrlRef.current) {
+      URL.revokeObjectURL(ownedVideoBlobUrlRef.current);
+      ownedVideoBlobUrlRef.current = null;
     }
     const nextUrl = URL.createObjectURL(f);
-    ownedBlobUrlRef.current = nextUrl;
+    ownedVideoBlobUrlRef.current = nextUrl;
     setVideoUrl(nextUrl);
-    void onMediaAttached?.(project.id, f);
-    onToast(`Saved "${f.name}" to project`);
+    if (!project.trackPrefs?.videoVisible) {
+      handleUpdateTrackPrefs({ videoVisible: true });
+    }
+    void onMediaAttached?.(project.id, f, 'video');
+    onToast(
+      audioUrl
+        ? `Added video "${f.name}" (kept your uploaded audio track)`
+        : `Saved video "${f.name}" to project`
+    );
+  };
+
+  const handleImportAudioFile = (f: File) => {
+    setPlaying(false);
+    videoRef.current?.pause();
+    audioRef.current?.pause();
+    if (ownedAudioBlobUrlRef.current) {
+      URL.revokeObjectURL(ownedAudioBlobUrlRef.current);
+      ownedAudioBlobUrlRef.current = null;
+    }
+    const nextUrl = URL.createObjectURL(f);
+    ownedAudioBlobUrlRef.current = nextUrl;
+    setAudioUrl(nextUrl);
+    void onMediaAttached?.(project.id, f, 'audio');
+    onToast(`Attached audio "${f.name}" to project`);
+  };
+
+  const handleImportMediaFile = (f: File) => {
+    if (isAudioMimeOrName(f.type, f.name)) {
+      handleImportAudioFile(f);
+    } else {
+      handleImportVideoFile(f);
+    }
+  };
+
+  const handleRemoveVideoTrack = () => {
+    setPlaying(false);
+    videoRef.current?.pause();
+    if (ownedVideoBlobUrlRef.current) {
+      URL.revokeObjectURL(ownedVideoBlobUrlRef.current);
+      ownedVideoBlobUrlRef.current = null;
+    }
+    setVideoUrl(null);
+    void onMediaSlotRemoved?.(project.id, 'video');
+    onToast('Removed video track from project');
+  };
+
+  const handleRemoveAudioTrack = () => {
+    setPlaying(false);
+    audioRef.current?.pause();
+    if (ownedAudioBlobUrlRef.current) {
+      URL.revokeObjectURL(ownedAudioBlobUrlRef.current);
+      ownedAudioBlobUrlRef.current = null;
+    }
+    setAudioUrl(null);
+    void onMediaSlotRemoved?.(project.id, 'audio');
+    onToast('Removed separate audio track');
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -1408,7 +1636,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
           onShiftSelectedLine={handleShiftSelectedLine}
           onAutoSyncTiming={() => void handleAutoSyncTiming()}
           syncingTiming={syncingTiming}
-          hasMediaTrack={Boolean(videoUrl)}
+          hasMediaTrack={Boolean(videoUrl || audioUrl)}
           onSavePreset={handleSaveCustomPreset}
         />
       );
@@ -1568,17 +1796,18 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       );
     }
 
+    const isAudioOnly = Boolean(audioUrl && !videoUrl);
     return (
       <div className="p-4 space-y-4 overflow-y-auto flex-1">
         <h3 className="font-bold text-sm border-b border-white/10 pb-2">
           Project media
         </h3>
         <div className="rounded-xl bg-black/50 border border-white/10 overflow-hidden">
-          <div className="relative aspect-video bg-zinc-950 border-b border-white/10">
-            {mediaPreview?.thumbnailDataUrl ? (
+          <div className="relative aspect-video bg-zinc-950 border-b border-white/10 flex items-center justify-center">
+            {mediaPreview?.thumbnailDataUrl && videoUrl ? (
               <img
                 src={mediaPreview.thumbnailDataUrl}
-                alt={mediaPreview.fileName || project.name}
+                alt={mediaPreview.videoFileName || mediaPreview.fileName || project.name}
                 className="w-full h-full object-cover"
               />
             ) : videoUrl ? (
@@ -1589,6 +1818,11 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                 preload="metadata"
                 className="w-full h-full object-cover"
               />
+            ) : isAudioOnly ? (
+              <div className="flex flex-col items-center justify-center gap-1.5 text-[#c8f53b]">
+                <AudioLines className="w-8 h-8" />
+                <span className="text-xs font-semibold">Audio-only captions</span>
+              </div>
             ) : (
               <img
                 src={SITE_MEDIA.heroKitchen.webp}
@@ -1603,34 +1837,90 @@ export const EditorShell: React.FC<EditorShellProps> = ({
           <div className="p-3 flex items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="text-xs font-semibold text-white truncate">
-                {mediaPreview?.fileName || project.name}
+                {videoUrl
+                  ? mediaPreview?.videoFileName || mediaPreview?.fileName || project.name
+                  : audioUrl
+                    ? mediaPreview?.audioFileName || mediaPreview?.fileName || project.name
+                    : project.name}
               </div>
               <div className="text-[11px] font-mono text-zinc-400">
-                {videoUrl ? 'Saved in project' : 'Sample preview'}
+                {videoUrl && audioUrl
+                  ? 'Video + uploaded audio'
+                  : videoUrl
+                    ? 'Saved video in project'
+                    : audioUrl
+                      ? 'Audio saved · no video yet'
+                      : 'Sample preview'}
               </div>
             </div>
             <span className="text-[11px] font-semibold text-[#c8f53b]">Active</span>
           </div>
         </div>
-        <label className="cursor-pointer block rounded-2xl border border-dashed border-white/20 hover:border-[#c8f53b] p-6 text-center transition">
-          <UploadCloud className="w-6 h-6 text-[#c8f53b] mx-auto mb-2" />
+
+        {/* Video Track Picker */}
+        <label className="cursor-pointer block rounded-2xl border border-dashed border-[#c8f53b]/40 hover:border-[#c8f53b] bg-[#c8f53b]/[0.04] p-4 text-center transition">
+          <Film className="w-5 h-5 text-[#c8f53b] mx-auto mb-1.5" />
           <div className="text-xs font-semibold text-white">
-            {videoUrl ? 'Replace project video or audio' : 'Import videos or sounds'}
+            {videoUrl ? 'Replace video track' : 'Add video behind captions'}
           </div>
-          <div className="text-[11px] text-zinc-400 mt-1">
-            MP4, MOV, WebM, MP3 · Saved locally in project
+          <div className="text-[11px] text-zinc-400 mt-0.5">
+            {audioUrl
+              ? 'Keeps your uploaded audio & caption timing'
+              : 'MP4, MOV, WebM · Saved locally in project'}
           </div>
           <input
             type="file"
-            accept="video/*,audio/*"
+            accept="video/*"
+            data-testid="media-tab-add-video-input"
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0];
-              if (f) handleImportMediaFile(f);
+              if (f) handleImportVideoFile(f);
               e.target.value = '';
             }}
           />
         </label>
+
+        {videoUrl && (
+          <button
+            type="button"
+            onClick={handleRemoveVideoTrack}
+            className="w-full py-2 rounded-xl border border-white/10 hover:border-red-500/40 hover:bg-red-500/10 text-xs text-zinc-300 hover:text-red-300 transition"
+          >
+            Remove video (keep captions / audio)
+          </button>
+        )}
+
+        {/* Audio Track Picker */}
+        <label className="cursor-pointer block rounded-2xl border border-dashed border-white/20 hover:border-[#c8f53b] p-4 text-center transition">
+          <UploadCloud className="w-5 h-5 text-[#c8f53b] mx-auto mb-1.5" />
+          <div className="text-xs font-semibold text-white">
+            {audioUrl ? 'Replace uploaded audio track' : 'Import separate audio track'}
+          </div>
+          <div className="text-[11px] text-zinc-400 mt-0.5">
+            MP3, WAV, M4A · Voiceover / podcast audio
+          </div>
+          <input
+            type="file"
+            accept="audio/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) handleImportAudioFile(f);
+              e.target.value = '';
+            }}
+          />
+        </label>
+
+        {audioUrl && videoUrl && (
+          <button
+            type="button"
+            onClick={handleRemoveAudioTrack}
+            className="w-full py-2 rounded-xl border border-white/10 hover:border-red-500/40 hover:bg-red-500/10 text-xs text-zinc-300 hover:text-red-300 transition"
+          >
+            Use video&apos;s own audio instead
+          </button>
+        )}
       </div>
     );
   };
@@ -1643,12 +1933,19 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       currentTime={currentTime}
       singlishEnabled={singlishEnabled}
       searchQuery={searchQuery}
+      hasVideoTrack={Boolean(videoUrl)}
+      hasAudioTrack={Boolean(audioUrl)}
       videoThumbnailUrl={mediaPreview?.thumbnailDataUrl}
       videoUrl={videoUrl}
+      videoFileName={mediaPreview?.videoFileName}
+      audioFileName={mediaPreview?.audioFileName}
       mediaFileName={mediaPreview?.fileName}
       onSearchChange={setSearchQuery}
       onToggleSinglish={setSinglishEnabled}
       onImportMediaFile={handleImportMediaFile}
+      onImportVideoFile={handleImportVideoFile}
+      onImportAudioFile={handleImportAudioFile}
+      onRemoveVideoTrack={handleRemoveVideoTrack}
       onSelectLine={setSelectedLineId}
       onSeekTo={seekTo}
       onToggleBehindPerson={(lineId) => {
@@ -1701,6 +1998,11 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       timelineZoom={timelineZoom}
       canUndo={historyIdx > 0}
       canRedo={historyIdx < history.length - 1}
+      hasVideoTrack={Boolean(videoUrl)}
+      hasAudioTrack={Boolean(audioUrl)}
+      videoFileName={mediaPreview?.videoFileName || (videoUrl ? mediaPreview?.fileName : undefined)}
+      audioFileName={mediaPreview?.audioFileName || (audioUrl && !videoUrl ? mediaPreview?.fileName : undefined)}
+      waveformBars={waveformBars}
       videoThumbnailUrl={mediaPreview?.thumbnailDataUrl}
       onUndo={undo}
       onRedo={redo}
@@ -1733,6 +2035,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       onDropEffectOnTrack={(type, startSec) => handleAddEffectAtTime(type, startSec)}
       onDeleteEffect={handleDeleteEffect}
       onUpdateTrackPrefs={handleUpdateTrackPrefs}
+      onAttachVideoFile={handleImportVideoFile}
+      onAttachAudioFile={handleImportAudioFile}
+      onRemoveVideoTrack={handleRemoveVideoTrack}
     />
   );
 
@@ -1944,7 +2249,47 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                 playsInline
                 preload="auto"
               />
+              <audio ref={audioRef} className="hidden" preload="auto" />
             </div>
+
+            {audioUrl && !videoUrl && (
+              <div
+                data-testid="audio-only-add-video-banner"
+                className="glass rounded-full px-3 py-1.5 border border-[#c8f53b]/35 flex items-center gap-2.5 absolute bottom-3 left-1/2 -translate-x-1/2 z-10 max-w-[92%] shadow-lg"
+              >
+                <AudioLines className="w-3.5 h-3.5 text-[#c8f53b] shrink-0" />
+                <span className="text-[11px] text-zinc-200 truncate">
+                  Audio track · Add background video
+                </span>
+                <label
+                  data-testid="canvas-add-video-label"
+                  className="cursor-pointer px-2.5 py-1 rounded-full bg-[#c8f53b] text-black text-[11px] font-bold hover:brightness-105 transition inline-flex items-center gap-1 shrink-0"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Add video</span>
+                  <input
+                    type="file"
+                    accept="video/*"
+                    data-testid="canvas-add-video-input"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleImportVideoFile(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                {editorMode !== 'studio' && (
+                  <button
+                    type="button"
+                    onClick={() => setEditorMode('studio')}
+                    className="hidden lg:inline-flex px-2 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px] text-zinc-200 transition shrink-0"
+                  >
+                    Timeline
+                  </button>
+                )}
+              </div>
+            )}
 
             <div className="hidden sm:flex flex-col gap-1.5 glass rounded-2xl p-1.5 absolute right-3 top-1/2 -translate-y-1/2 z-10">
               {(['9:16', '1:1', '16:9'] as const).map((ar) => (
@@ -2308,7 +2653,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({
           duration={duration}
           canvasRef={canvasRef}
           videoRef={videoRef}
+          audioRef={audioRef}
           hasVideoFile={Boolean(videoUrl)}
+          hasAudioFile={Boolean(audioUrl)}
           onClose={() => setShowExport(false)}
           onToast={onToast}
         />

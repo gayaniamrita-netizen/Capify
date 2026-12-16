@@ -25,6 +25,7 @@ import {
   type CaptionStageId,
 } from '../utils/captionProgress';
 import { isPlayableMediaFile, transcriptTextToLines } from '../utils/captions';
+import { isAudioMimeOrName } from '../utils/mediaSlots';
 import {
   alignCaptionLinesToAudioPcm,
   retimeCaptionLinesByWeight,
@@ -124,7 +125,7 @@ export const TranscribeModal: React.FC<TranscribeModalProps> = ({
   const runSeqRef = useRef(0);
 
   const providerMeta = getProviderMeta(aiSettings.provider);
-  const isAudioFile = file.type.startsWith('audio/');
+  const isAudioFile = isAudioMimeOrName(file.type, file.name);
 
   const stopActiveRun = (revokeMedia: boolean) => {
     runSeqRef.current += 1;
