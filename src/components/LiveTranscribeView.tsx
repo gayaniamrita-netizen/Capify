@@ -98,6 +98,7 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
   const timerRef = useRef<number | null>(null);
   const startTimeRef = useRef<number>(0);
   const utteranceStartSecRef = useRef<number | null>(null);
+  const utteranceLastVoiceSecRef = useRef<number | null>(null);
   const recordingFlagRef = useRef(false);
   const chunkTimerRef = useRef<number | null>(null);
   const languageModeRef = useRef(languageMode);
@@ -111,10 +112,13 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
     };
   }, []);
 
-  const markSpeechOnset = (offsetBackSec = 0.08) => {
-    if (utteranceStartSecRef.current !== null || startTimeRef.current <= 0) return;
-    const nowSec = Math.max(0, (performance.now() - startTimeRef.current) / 1000 - offsetBackSec);
-    utteranceStartSecRef.current = Number(nowSec.toFixed(2));
+  const markSpeechOnset = (offsetBackSec = 0.04) => {
+    if (startTimeRef.current <= 0) return;
+    const rawNow = Math.max(0, (performance.now() - startTimeRef.current) / 1000);
+    if (utteranceStartSecRef.current === null) {
+      utteranceStartSecRef.current = Number(Math.max(0, rawNow - offsetBackSec).toFixed(2));
+    }
+    utteranceLastVoiceSecRef.current = Number(rawNow.toFixed(2));
   };
 
   const drawWaveform = () => {
@@ -141,7 +145,10 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
 
     const sliceWidth = w / bufferLength;
     let x = 0;
+    let sumSq = 0;
     for (let i = 0; i < bufferLength; i++) {
+      const norm = (dataArray[i] - 128.0) / 128.0;
+      sumSq += norm * norm;
       const v = dataArray[i] / 128.0;
       const y = (v * h) / 2;
       if (i === 0) ctx.moveTo(x, y);
@@ -150,6 +157,11 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
     }
     ctx.lineTo(w, h / 2);
     ctx.stroke();
+
+    const liveRms = Math.sqrt(sumSq / Math.max(1, bufferLength));
+    if (recordingFlagRef.current && liveRms > 0.032) {
+      markSpeechOnset(0.03);
+    }
 
     if (recordingFlagRef.current) {
       rafRef.current = requestAnimationFrame(drawWaveform);
@@ -164,25 +176,35 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
     const cleaned = normalizeSinhalaText(text).trim();
     if (!cleaned) {
       utteranceStartSecRef.current = null;
+      utteranceLastVoiceSecRef.current = null;
       return;
     }
     const nowSec = Math.max(0.2, (performance.now() - startTimeRef.current) / 1000);
     const words = cleaned.split(/\s+/).filter(Boolean);
     const totalWeight = words.reduce((acc, w) => acc + estimateSpokenWordWeight(w), 0);
-    const estDur = Math.max(0.5, Math.min(6.5, totalWeight * 0.24));
+    const estDur = Math.max(0.45, Math.min(5.5, totalWeight * 0.24));
     const observedOnset = utteranceStartSecRef.current;
+    const observedOffset = utteranceLastVoiceSecRef.current;
     utteranceStartSecRef.current = null;
+    utteranceLastVoiceSecRef.current = null;
 
     setSegments((prev) => {
       const prevEnd = prev.length ? prev[prev.length - 1].endSec : 0;
+      const candidateEnd =
+        observedOffset !== null && observedOffset > 0.1
+          ? Math.min(nowSec, observedOffset + 0.08)
+          : nowSec;
       const candidateStart =
         observedOnset !== null
-          ? Math.max(observedOnset, nowSec - Math.max(estDur * 1.45, 3.2))
-          : nowSec - estDur;
+          ? Math.max(observedOnset, candidateEnd - Math.max(estDur * 1.4, 2.8))
+          : candidateEnd - estDur;
       const startSec = Number(
-        Math.max(prevEnd, Math.min(nowSec - 0.35, candidateStart)).toFixed(2)
+        Math.max(prevEnd, Math.min(candidateEnd - 0.3, candidateStart)).toFixed(2)
       );
-      const endSec = Number(Math.max(startSec + 0.45, nowSec).toFixed(2));
+      const maxReasonableEnd = Math.max(startSec + 0.45, Math.min(candidateEnd, startSec + estDur * 1.35));
+      const endSec = Number(
+        (observedOffset !== null ? Math.min(candidateEnd, maxReasonableEnd) : Math.max(startSec + 0.45, candidateEnd)).toFixed(2)
+      );
       return [
         ...prev,
         {
@@ -190,7 +212,7 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
           text: cleaned,
           translation: translation || undefined,
           startSec,
-          endSec,
+          endSec: Math.max(Number((startSec + 0.35).toFixed(2)), endSec),
           isFinal: true,
           engine: segEngine,
         },
@@ -250,6 +272,7 @@ export const LiveTranscribeView: React.FC<LiveTranscribeViewProps> = ({
       streamRef.current = null;
     }
     utteranceStartSecRef.current = null;
+    utteranceLastVoiceSecRef.current = null;
     setInterimText('');
     setStatusText('Stopped');
   };

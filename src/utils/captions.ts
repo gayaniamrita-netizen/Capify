@@ -31,7 +31,7 @@ export function findActiveCaptionLineIndex(
         break;
       }
     }
-    const tailEnd = end + 0.15;
+    const tailEnd = end + 0.08;
     const effectiveEnd = nextStart !== undefined ? Math.min(tailEnd, nextStart) : tailEnd;
     if (nextStart !== undefined) {
       if (time >= start && time < nextStart && time <= effectiveEnd) {
@@ -48,7 +48,7 @@ export function findActiveCaptionLineIndex(
     if (!l.words.length) continue;
     const start = l.words[0].start;
     const end = l.words[l.words.length - 1].end;
-    if (time >= start && time <= end + 0.15) {
+    if (time >= start && time <= end + 0.08) {
       return i;
     }
   }
@@ -59,7 +59,7 @@ export function findActiveCaptionLineIndex(
 /**
  * Resolves the single active word index within a line at `time`.
  * Uses exclusive upper bounds at adjacent boundaries so two words never highlight at once,
- * and smoothly bridges tiny (<=0.18s) intra-line breath gaps without blank flickers.
+ * and bridges only tiny (<=0.09s) intra-line frame-step gaps without lingering through speech pauses.
  */
 export function resolveActiveWordIndexInLine(
   words: CaptionWord[],
@@ -71,7 +71,7 @@ export function resolveActiveWordIndexInLine(
     const w = words[i];
     const isLast = i === words.length - 1;
     if (isLast) {
-      if (time >= w.start && time <= w.end + 0.08) {
+      if (time >= w.start && time <= w.end + 0.05) {
         return i;
       }
     } else {
@@ -80,8 +80,8 @@ export function resolveActiveWordIndexInLine(
       if (time >= w.start && time < upper) {
         return i;
       }
-      // Hold previous word across tiny intra-line micro-gaps (<= 0.18s) before next word begins
-      if (nextStart > w.end && nextStart - w.end <= 0.18 && time >= w.end && time < nextStart) {
+      // Hold previous word only across tiny <= 90ms frame-step gaps before next word begins
+      if (nextStart > w.end && nextStart - w.end <= 0.09 && time >= w.end && time < nextStart) {
         return i;
       }
     }

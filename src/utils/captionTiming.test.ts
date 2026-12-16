@@ -221,3 +221,72 @@ test('parseScriptOrSubtitles weighs SRT cues proportionally and preserves newlin
   const pauseGap = scriptLines[1].words[0].start - scriptLines[0].words[scriptLines[0].words.length - 1].end;
   assert.ok(pauseGap >= 0.3, `Expected sentence pause gap >= 0.3s, got ${pauseGap}`);
 });
+
+test('alignCaptionLinesToAudioPcm compensates systematic +0.45s slow AI lag and snaps word valleys accurately', () => {
+  const sampleRate = 16000;
+  const totalSec = 5.0;
+  const samples = new Float32Array(sampleRate * totalSec);
+
+  const addSpeech = (startSec: number, endSec: number, amp: number, freq = 240) => {
+    const s = Math.floor(startSec * sampleRate);
+    const e = Math.min(samples.length, Math.floor(endSec * sampleRate));
+    for (let i = s; i < e; i++) {
+      samples[i] =
+        Math.sin((i / sampleRate) * 2 * Math.PI * freq) * amp +
+        Math.sin((i / sampleRate) * 2 * Math.PI * (freq * 3.1)) * (amp * 0.25);
+    }
+  };
+
+  // True spoken bursts:
+  // Phrase 1: word 1 fast [0.50 -> 0.72], subtle dip, word 2 long [0.80 -> 1.65]
+  addSpeech(0.5, 0.72, 0.28);
+  addSpeech(0.8, 1.65, 0.44, 310);
+  // Phrase 2: [2.30 -> 3.10]
+  addSpeech(2.3, 3.1, 0.36);
+
+  // Simulate AI returning timestamps consistently +0.45s LATE (slower than voice!)
+  const laggedLines: CaptionLine[] = [
+    {
+      id: 'lag1',
+      behindPerson: false,
+      muted: false,
+      words: [
+        { text: 'අද', start: 0.95, end: 1.55 },
+        { text: 'කොහොමද', start: 1.55, end: 2.15 },
+      ],
+    },
+    {
+      id: 'lag2',
+      behindPerson: false,
+      muted: false,
+      words: [
+        { text: 'නියමයි', start: 2.75, end: 3.55 },
+      ],
+    },
+  ];
+
+  const synced = alignCaptionLinesToAudioPcm(laggedLines, samples, sampleRate, totalSec);
+  assert.equal(synced.length, 2);
+
+  // Should detect -0.45s global lag and pull Phrase 1 right onto 0.50s (within +/-60ms)
+  assert.ok(
+    Math.abs(synced[0].words[0].start - 0.5) <= 0.06,
+    `Expected lag-corrected l1 start near 0.50s, got ${synced[0].words[0].start}`
+  );
+  // Phrase 1 word boundary should snap near the acoustic valley/onset (~0.72s-0.84s), NOT delayed past 1.0s
+  assert.ok(
+    synced[0].words[1].start >= 0.68 && synced[0].words[1].start <= 0.88,
+    `Expected word 2 onset near ~0.78s, got ${synced[0].words[1].start}`
+  );
+  // Phrase 1 end should tighten to actual speech offset (~1.65s-1.68s) instead of dragging to 2.15s
+  assert.ok(
+    synced[0].words[1].end <= 1.72,
+    `Expected l1 end trimmed near 1.65s, got ${synced[0].words[1].end}`
+  );
+  // Phrase 2 should lock onto [2.30, 3.10] without lag
+  assert.ok(
+    Math.abs(synced[1].words[0].start - 2.3) <= 0.06,
+    `Expected lag-corrected l2 start near 2.30s, got ${synced[1].words[0].start}`
+  );
+});
+

@@ -9,10 +9,17 @@ export { distributeWeightedWordTimes, estimateSpokenWordWeight };
 export interface RmsEnvelope {
   frameDurationSec: number;
   rms: Float32Array;
+  onsetFlux: Float32Array;
   noiseFloor: number;
   peakSpeech: number;
   speechThreshold: number;
   speechMask: Uint8Array;
+}
+
+interface VoiceIsland {
+  startFrame: number;
+  endFrame: number; // exclusive
+  energySum: number;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -26,8 +33,8 @@ function percentile(sorted: Float32Array, p: number): number {
 }
 
 /**
- * Extracts a 10ms RMS energy envelope and an adaptive noise-floor VAD mask
- * from mono PCM samples. Pure DSP — zero DOM or WebAudio dependencies.
+ * Extracts a zero-phase centered 10ms RMS + high-frequency consonant-onset flux envelope
+ * and a tight symmetric VAD mask from mono PCM samples. Pure DSP — zero DOM dependencies.
  */
 export function extractRmsEnvelope(
   samples: Float32Array,
@@ -37,31 +44,50 @@ export function extractRmsEnvelope(
   if (!samples.length || sampleRate <= 0) return null;
   const frameDurationSec = frameMs / 1000;
   const hopSamples = Math.max(32, Math.round(sampleRate * frameDurationSec));
-  const winSamples = Math.max(hopSamples, Math.round(sampleRate * 0.025));
+  const halfWin = Math.max(Math.floor(hopSamples / 2), Math.round(sampleRate * 0.01));
   const frameCount = Math.max(1, Math.ceil(samples.length / hopSamples));
   const rms = new Float32Array(frameCount);
+  const hfFlux = new Float32Array(frameCount);
 
   for (let f = 0; f < frameCount; f++) {
-    const start = f * hopSamples;
-    const end = Math.min(samples.length, start + winSamples);
+    const center = f * hopSamples;
+    const start = Math.max(0, center - halfWin);
+    const end = Math.min(samples.length, center + halfWin);
     const len = Math.max(1, end - start);
     let sumSq = 0;
+    let diffSq = 0;
+    let prev = samples[start] ?? 0;
     for (let i = start; i < end; i++) {
       const s = samples[i];
       sumSq += s * s;
+      const d = s - prev;
+      diffSq += d * d;
+      prev = s;
     }
     rms[f] = Math.sqrt(sumSq / len);
+    hfFlux[f] = Math.sqrt(diffSq / len);
+  }
+
+  // Forward onset strength: positive rise across 20ms lookahead in energy & consonant flux
+  const onsetFlux = new Float32Array(frameCount);
+  for (let f = 0; f < frameCount; f++) {
+    const prevRms = f >= 2 ? (rms[f - 1] + rms[f - 2]) * 0.5 : rms[0];
+    const nextRms = f + 1 < frameCount ? (rms[f] + rms[f + 1]) * 0.5 : rms[f];
+    const prevHf = f >= 1 ? hfFlux[f - 1] : hfFlux[0];
+    const rmsRise = Math.max(0, nextRms - prevRms);
+    const hfRise = Math.max(0, hfFlux[f] - prevHf);
+    onsetFlux[f] = rmsRise + hfRise * 0.85;
   }
 
   const sorted = new Float32Array(rms).sort();
   const noiseFloor = percentile(sorted, 0.2);
   const peakSpeech = percentile(sorted, 0.94);
 
-  // Quiet or completely silent audio guard
   if (peakSpeech < 0.006) {
     return {
       frameDurationSec,
       rms,
+      onsetFlux,
       noiseFloor,
       peakSpeech,
       speechThreshold: 1,
@@ -70,21 +96,22 @@ export function extractRmsEnvelope(
   }
 
   const speechThreshold = Math.max(
-    noiseFloor * 2.2,
-    noiseFloor + (peakSpeech - noiseFloor) * 0.13,
+    noiseFloor * 2.15,
+    noiseFloor + (peakSpeech - noiseFloor) * 0.125,
     0.011
   );
 
-  // Build smoothed speech activity mask with slight pre-roll (40ms) and hangover (80ms)
+  // Also allow clear sharp consonant bursts (high hfFlux) when amplitude is near threshold
   const rawActive = new Uint8Array(frameCount);
   for (let f = 0; f < frameCount; f++) {
-    if (rms[f] >= speechThreshold) {
+    if (rms[f] >= speechThreshold || (rms[f] >= speechThreshold * 0.72 && hfFlux[f] >= speechThreshold * 0.65)) {
       rawActive[f] = 1;
     }
   }
 
-  const preFrames = Math.max(1, Math.round(0.04 / frameDurationSec));
-  const postFrames = Math.max(2, Math.round(0.08 / frameDurationSec));
+  // Symmetric tight smoothing: 10ms attack pre-roll and 20ms release hangover so ends never drag late
+  const preFrames = Math.max(1, Math.round(0.01 / frameDurationSec));
+  const postFrames = Math.max(1, Math.round(0.02 / frameDurationSec));
   const speechMask = new Uint8Array(frameCount);
 
   for (let f = 0; f < frameCount; f++) {
@@ -99,11 +126,171 @@ export function extractRmsEnvelope(
   return {
     frameDurationSec,
     rms,
+    onsetFlux,
     noiseFloor,
     peakSpeech,
     speechThreshold,
     speechMask,
   };
+}
+
+/**
+ * Estimates whether the AI-predicted caption timeline has a systematic global latency/offset
+ * (or linear drift on multi-line clips) compared to real VAD voice activity, and compensates it.
+ */
+function compensateGlobalAudioDrift(
+  ranges: { start: number; end: number }[],
+  lines: CaptionLine[],
+  env: RmsEnvelope,
+  maxDur: number
+): { start: number; end: number }[] {
+  const nonEmpty = ranges
+    .map((r, i) => ({ r, i }))
+    .filter(({ i }) => lines[i]?.words.length > 0);
+  if (!nonEmpty.length || env.peakSpeech < 0.006) return ranges;
+
+  const totalFrames = env.rms.length;
+  const frameDur = env.frameDurationSec;
+
+  // Voice frame score: positive inside active speech, mild penalty in silence
+  const voiceScore = new Float32Array(totalFrames);
+  const thr = Math.max(0.008, env.speechThreshold);
+  for (let f = 0; f < totalFrames; f++) {
+    voiceScore[f] = env.speechMask[f]
+      ? Math.min(2.2, env.rms[f] / thr)
+      : -0.42;
+  }
+
+  const scoreTransform = (shiftSec: number, scale = 1, pivot = 0): number => {
+    let score = 0;
+    for (const { r } of nonEmpty) {
+      const s = pivot + (r.start - pivot) * scale + shiftSec;
+      const e = pivot + (r.end - pivot) * scale + shiftSec;
+      const sf = clamp(Math.floor(s / frameDur), 0, totalFrames - 1);
+      const ef = clamp(Math.ceil(e / frameDur), sf + 1, totalFrames);
+      for (let f = sf; f < ef; f++) {
+        score += voiceScore[f];
+      }
+    }
+    return score;
+  };
+
+  const baselineScore = scoreTransform(0, 1, 0);
+  let bestShift = 0;
+  let bestScore = baselineScore;
+
+  // Coarse-to-fine global shift search across [-1.5s, +1.5s]
+  for (let ms = -1500; ms <= 1500; ms += 20) {
+    const shift = ms / 1000;
+    const raw = scoreTransform(shift, 1, 0);
+    // Tiny tie-breaker favoring smaller shifts only when overlap is equal
+    const adjusted = raw - Math.abs(shift) * 0.15;
+    if (adjusted > bestScore) {
+      bestScore = adjusted;
+      bestShift = shift;
+    }
+  }
+
+  // Refine shift in 10ms steps around bestShift
+  for (let ms = Math.round(bestShift * 1000) - 30; ms <= Math.round(bestShift * 1000) + 30; ms += 10) {
+    const shift = ms / 1000;
+    const raw = scoreTransform(shift, 1, 0);
+    const adjusted = raw - Math.abs(shift) * 0.15;
+    if (adjusted > bestScore) {
+      bestScore = adjusted;
+      bestShift = shift;
+    }
+  }
+
+  let bestScale = 1;
+  const firstStart = nonEmpty[0].r.start;
+  const lastEnd = nonEmpty[nonEmpty.length - 1].r.end;
+  const span = lastEnd - firstStart;
+  const pivot = (firstStart + lastEnd) * 0.5;
+
+  if (nonEmpty.length >= 4 && span >= 8) {
+    let bestScaledScore = bestScore;
+    for (const sc of [0.97, 0.985, 1.0, 1.015, 1.03]) {
+      if (sc === 1.0) continue;
+      const raw = scoreTransform(bestShift, sc, pivot);
+      if (raw > bestScaledScore * 1.05 && raw > bestScaledScore + 4) {
+        bestScaledScore = raw;
+        bestScale = sc;
+      }
+    }
+  }
+
+  const activeAiFrames = nonEmpty.reduce(
+    (sum, { r }) => sum + Math.max(1, Math.round((r.end - r.start) / frameDur)),
+    0
+  );
+  const meaningfulGain = bestScore > baselineScore + Math.max(2.5, activeAiFrames * 0.06);
+  if (!meaningfulGain || (Math.abs(bestShift) < 0.03 && bestScale === 1)) {
+    return ranges;
+  }
+
+  const shifted = ranges.map((r, i) => {
+    if (!lines[i]?.words.length) return r;
+    const s = Math.max(0, pivot + (r.start - pivot) * bestScale + bestShift);
+    const e = Math.min(maxDur, Math.max(s + 0.18, pivot + (r.end - pivot) * bestScale + bestShift));
+    return { start: s, end: e };
+  });
+
+  // Maintain strict non-overlapping monotonicity
+  for (let i = 1; i < shifted.length; i++) {
+    if (!lines[i].words.length) continue;
+    if (shifted[i].start < shifted[i - 1].end) {
+      shifted[i].start = shifted[i - 1].end;
+      shifted[i].end = Math.min(maxDur, Math.max(shifted[i].start + 0.18, shifted[i].end));
+    }
+  }
+
+  return shifted;
+}
+
+/**
+ * Extracts contiguous voiced islands inside [sfStart, sfEnd), bridging tiny <= 80ms intra-word dips.
+ */
+function extractVoiceIslands(
+  env: RmsEnvelope,
+  sfStart: number,
+  sfEnd: number,
+  bridgeGapFrames = 8
+): VoiceIsland[] {
+  const raw: VoiceIsland[] = [];
+  let runStart = -1;
+  let energySum = 0;
+
+  for (let f = sfStart; f < sfEnd; f++) {
+    if (env.speechMask[f]) {
+      if (runStart === -1) {
+        runStart = f;
+        energySum = 0;
+      }
+      energySum += env.rms[f];
+    } else if (runStart !== -1) {
+      raw.push({ startFrame: runStart, endFrame: f, energySum });
+      runStart = -1;
+    }
+  }
+  if (runStart !== -1) {
+    raw.push({ startFrame: runStart, endFrame: sfEnd, energySum });
+  }
+
+  if (raw.length <= 1) return raw;
+
+  const merged: VoiceIsland[] = [raw[0]];
+  for (let i = 1; i < raw.length; i++) {
+    const prev = merged[merged.length - 1];
+    const curr = raw[i];
+    if (curr.startFrame - prev.endFrame <= bridgeGapFrames) {
+      prev.endFrame = curr.endFrame;
+      prev.energySum += curr.energySum;
+    } else {
+      merged.push(curr);
+    }
+  }
+  return merged;
 }
 
 function redistributeWordsOverAcousticWindow(
@@ -129,33 +316,67 @@ function redistributeWordsOverAcousticWindow(
     return distributeWeightedWordTimes(words, safeStart, safeEnd);
   }
 
-  // Build cumulative acoustic speech energy across [startFrame, endFrame]
-  const cumEnergy = new Float64Array(spanFrames + 1);
+  // Fast 1:1 voiced sub-island match when distinct acoustic speech bursts equal word count
+  const subIslands = extractVoiceIslands(env, startFrame, endFrame, 2).filter(
+    (isl) => isl.endFrame - isl.startFrame >= 3
+  );
+  if (words.length >= 2 && subIslands.length === words.length) {
+    const mapped: CaptionWord[] = words.map((w, idx) => {
+      const isl = subIslands[idx];
+      const nextIsl = subIslands[idx + 1];
+      const st = idx === 0 ? Math.min(safeStart, isl.startFrame * frameDur) : isl.startFrame * frameDur;
+      const en = nextIsl
+        ? nextIsl.startFrame * frameDur
+        : Math.max(st + 0.08, isl.endFrame * frameDur);
+      return {
+        ...w,
+        start: Number(Math.max(safeStart, st).toFixed(2)),
+        end: Number(Math.min(safeEnd, Math.max(st + 0.08, en)).toFixed(2)),
+      };
+    });
+    // Ensure strict monotonicity
+    for (let i = 1; i < mapped.length; i++) {
+      if (mapped[i].start < mapped[i - 1].end) {
+        mapped[i].start = mapped[i - 1].end;
+      }
+      if (mapped[i].end < mapped[i].start + 0.08) {
+        mapped[i].end = Number((mapped[i].start + 0.08).toFixed(2));
+      }
+    }
+    return mapped;
+  }
+
+  // Integrate compressed voiced activity (prevents loud syllables from hogging duration and shifting boundaries late)
+  const cumVoiced = new Float64Array(spanFrames + 1);
+  const normPeak = Math.max(0.015, env.peakSpeech);
   for (let i = 0; i < spanFrames; i++) {
     const f = startFrame + i;
     const activeWeight = env.speechMask[f]
-      ? Math.max(env.rms[f], env.speechThreshold)
-      : env.speechThreshold * 0.12;
-    cumEnergy[i + 1] = cumEnergy[i] + activeWeight;
+      ? 1.0 + 0.25 * Math.sqrt(clamp(env.rms[f] / normPeak, 0, 1.5))
+      : 0.015;
+    cumVoiced[i + 1] = cumVoiced[i] + activeWeight;
   }
 
-  const totalEnergy = cumEnergy[spanFrames];
-  if (totalEnergy <= 1e-9) {
+  const totalVoiced = cumVoiced[spanFrames];
+  if (totalVoiced <= 1e-9) {
     return distributeWeightedWordTimes(words, safeStart, safeEnd);
   }
 
-  // Check if input words had meaningful non-uniform timing inside [windowStart, windowEnd]
   const rawDurations = words.map((w) => Math.max(0.05, w.end - w.start));
   const meanDur = rawDurations.reduce((a, b) => a + b, 0) / words.length;
   const maxRelDev = rawDurations.reduce(
     (mx, d) => Math.max(mx, Math.abs(d - meanDur) / Math.max(0.08, meanDur)),
     0
   );
-  const hasMeaningfulAiBoundaries = words.length >= 2 && maxRelDev > 0.14;
+  const hasMeaningfulAiBoundaries = words.length >= 2 && maxRelDev > 0.16;
   const aiSpan = Math.max(0.1, (words[words.length - 1].end || safeEnd) - (words[0].start || safeStart));
 
   const weights = words.map((w) => estimateSpokenWordWeight(w.text));
   const totalWeight = weights.reduce((a, b) => a + b, 0) || words.length;
+
+  const avgWordDur = (safeEnd - safeStart) / words.length;
+  const valleySearchRadiusSec = clamp(avgWordDur * 0.45, 0.08, 0.24);
+  const valleyRadiusFrames = Math.max(3, Math.round(valleySearchRadiusSec / frameDur));
 
   const acousticBoundaries: number[] = [safeStart];
   let cumW = 0;
@@ -163,35 +384,61 @@ function redistributeWordsOverAcousticWindow(
   for (let idx = 0; idx < words.length - 1; idx++) {
     cumW += weights[idx];
     const targetFrac = cumW / totalWeight;
-    const targetEnergy = targetFrac * totalEnergy;
+    const targetVoiced = targetFrac * totalVoiced;
 
-    // Interpolate frame index matching targetEnergy
     let frameOffset = spanFrames;
     for (let k = 1; k <= spanFrames; k++) {
-      if (cumEnergy[k] >= targetEnergy) {
-        const prev = cumEnergy[k - 1];
-        const diff = Math.max(1e-9, cumEnergy[k] - prev);
-        const sub = (targetEnergy - prev) / diff;
+      if (cumVoiced[k] >= targetVoiced) {
+        const prev = cumVoiced[k - 1];
+        const diff = Math.max(1e-9, cumVoiced[k] - prev);
+        const sub = (targetVoiced - prev) / diff;
         frameOffset = k - 1 + sub;
         break;
       }
     }
 
     const acousticTime = safeStart + (frameOffset / spanFrames) * (safeEnd - safeStart);
-    let blended = acousticTime;
+    let guideTime = acousticTime;
 
     if (hasMeaningfulAiBoundaries) {
       const origFrac = clamp((words[idx].end - words[0].start) / aiSpan, 0, 1);
       const origScaled = safeStart + origFrac * (safeEnd - safeStart);
-      blended = acousticTime * 0.65 + origScaled * 0.35;
+      guideTime = acousticTime * 0.85 + origScaled * 0.15;
     }
 
-    acousticBoundaries.push(blended);
+    // Snap boundary onto sharpest inter-word silence dip / acoustic valley + consonant onset peak
+    const guideFrame = clamp(
+      Math.round(guideTime / frameDur),
+      startFrame + 1,
+      Math.max(startFrame + 1, endFrame - 1)
+    );
+    const localFrom = clamp(guideFrame - valleyRadiusFrames, startFrame + 1, endFrame - 1);
+    const localTo = clamp(guideFrame + valleyRadiusFrames, startFrame + 1, endFrame - 1);
+
+    let bestFrame = guideFrame;
+    let bestBoundaryScore = -Infinity;
+
+    for (let f = localFrom; f <= localTo; f++) {
+      const dip = 1 - env.rms[f] / normPeak;
+      const nextOnset =
+        (env.onsetFlux[f] + (f + 1 < env.rms.length ? env.onsetFlux[f + 1] * 0.65 : 0)) /
+        normPeak;
+      const silenceBonus = env.speechMask[f] === 0 ? 0.65 : 0;
+      const distFrac = Math.abs(f - guideFrame) / Math.max(1, valleyRadiusFrames);
+      const score = dip * 0.8 + nextOnset * 0.75 + silenceBonus - distFrac * 0.25;
+      if (score > bestBoundaryScore) {
+        bestBoundaryScore = score;
+        bestFrame = f;
+      }
+    }
+
+    const snappedTime = clamp(bestFrame * frameDur, safeStart + 0.08, safeEnd - 0.08);
+    acousticBoundaries.push(snappedTime);
   }
   acousticBoundaries.push(safeEnd);
 
-  // Enforce strict monotonicity & minimum readable word duration
-  const minWordDur = Math.min(0.12, (safeEnd - safeStart) / (words.length * 1.4));
+  // Enforce strict monotonicity & readable minimum word duration
+  const minWordDur = Math.min(0.11, (safeEnd - safeStart) / (words.length * 1.4));
   const finalBounds: number[] = [Number(safeStart.toFixed(2))];
   for (let i = 1; i < acousticBoundaries.length - 1; i++) {
     const earliest = finalBounds[i - 1] + minWordDur;
@@ -209,12 +456,11 @@ function redistributeWordsOverAcousticWindow(
 }
 
 /**
- * Aligns caption lines and word boundaries to real acoustic voice activity (PCM waveform)
- * combined with Sinhala/English syllable weights:
- *  - Trims leading/trailing dead-air silence around phrases
- *  - Snaps line start/end to nearby voice onsets within +/-0.35s without overlapping neighbors
- *  - Maps internal word boundaries via active acoustic speech energy + syllable weights
- *  - Guarantees strictly monotonic, clamped timestamps
+ * Forced-aligns caption lines and word boundaries to real PCM acoustic voice activity:
+ *  1. Detects & corrects systematic AI latency offset / linear drift via VAD cross-correlation
+ *  2. Matches each line onto nearby real voiced islands within +/-0.85s (trimming leading & trailing dead air)
+ *  3. Places every internal word boundary on voiced-energy weighted inter-word valleys + consonant onset peaks
+ *  4. Guarantees strictly monotonic, non-overlapping timestamps
  */
 export function alignCaptionLinesToAudioPcm(
   lines: CaptionLine[],
@@ -237,7 +483,7 @@ export function alignCaptionLinesToAudioPcm(
 
   if (!nonEmptyIndices.length) return lines;
 
-  // First pass: sanitize rough windows so we know safe neighbor bounds
+  // Pass 1: sanitize input spans
   const cleanRanges = lines.map((line) => {
     if (!line.words.length) return { start: 0, end: 0 };
     const s = Math.max(0, Math.min(maxDur === Infinity ? Infinity : maxDur - 0.15, line.words[0].start));
@@ -245,7 +491,6 @@ export function alignCaptionLinesToAudioPcm(
     return { start: s, end: e };
   });
 
-  // Resolve any pre-existing line overlaps cleanly
   for (let i = 1; i < cleanRanges.length; i++) {
     if (!lines[i].words.length) continue;
     if (cleanRanges[i].start < cleanRanges[i - 1].end) {
@@ -267,10 +512,13 @@ export function alignCaptionLinesToAudioPcm(
     });
   }
 
-  const frameDur = env.frameDurationSec;
-  const alignedRanges: { start: number; end: number }[] = cleanRanges.map((r) => ({ ...r }));
+  // Pass 2: Compensate any global latency offset / linear drift between AI predictions and real voice
+  const compensatedRanges = compensateGlobalAudioDrift(cleanRanges, lines, env, maxDur);
 
-  // Second pass: snap line onset/offset against real voice mask
+  const frameDur = env.frameDurationSec;
+  const alignedRanges: { start: number; end: number }[] = compensatedRanges.map((r) => ({ ...r }));
+
+  // Pass 3: Snap each phrase tightly onto its actual voiced speech island(s)
   for (let idx = 0; idx < lines.length; idx++) {
     const line = lines[idx];
     if (!line.words.length) continue;
@@ -278,77 +526,82 @@ export function alignCaptionLinesToAudioPcm(
     const prevEnd = idx > 0 ? alignedRanges[idx - 1].end : 0;
     const nextStart =
       idx < lines.length - 1 && lines[idx + 1].words.length
-        ? cleanRanges[idx + 1].start
+        ? compensatedRanges[idx + 1].start
         : maxDur;
 
-    const origStart = Math.max(prevEnd, cleanRanges[idx].start);
-    const origEnd = Math.min(nextStart, cleanRanges[idx].end);
+    const origStart = Math.max(prevEnd, compensatedRanges[idx].start);
+    const origEnd = Math.min(nextStart, compensatedRanges[idx].end);
+    const expectedLineDur = Math.max(
+      0.22,
+      Math.min(
+        Math.max(0.28, origEnd - origStart),
+        line.words.reduce((acc, w) => acc + estimateSpokenWordWeight(w.text) * 0.25, 0) + 0.25
+      )
+    );
     const minLineDur = Math.min(
-      Math.max(0.22, origEnd - origStart),
-      Math.max(0.22, line.words.length * 0.11)
+      Math.max(0.2, origEnd - origStart),
+      Math.max(0.2, line.words.length * 0.1)
     );
 
-    const searchStart = Math.max(prevEnd, origStart - 0.35);
-    const searchEnd = Math.min(nextStart, origEnd + 0.35);
+    const searchStart = Math.max(prevEnd, origStart - 0.85);
+    const searchEnd = Math.min(nextStart, origEnd + 0.85);
 
     const sfStart = clamp(Math.floor(searchStart / frameDur), 0, env.speechMask.length - 1);
     const sfEnd = clamp(Math.ceil(searchEnd / frameDur), sfStart + 1, env.speechMask.length);
 
-    let firstActiveFrame = -1;
-    let lastActiveFrame = -1;
-    let activeCount = 0;
+    const islands = extractVoiceIslands(env, sfStart, sfEnd, 8).filter(
+      (isl) => isl.endFrame - isl.startFrame >= 3
+    );
 
-    // Prefer voice activity within or immediately adjacent to original line range
-    const origFStart = clamp(Math.floor(origStart / frameDur), sfStart, sfEnd - 1);
-    const origFEnd = clamp(Math.ceil(origEnd / frameDur), origFStart + 1, sfEnd);
+    if (!islands.length) continue;
 
-    for (let f = sfStart; f < sfEnd; f++) {
-      if (env.speechMask[f]) {
-        activeCount++;
-        if (firstActiveFrame === -1) firstActiveFrame = f;
-        lastActiveFrame = f;
+    const origMid = (origStart + origEnd) * 0.5;
+
+    // Pick islands that overlap the line's original speech window; if none overlap directly, pick nearest island
+    let overlapping = islands.filter((isl) => {
+      const s = isl.startFrame * frameDur;
+      const e = isl.endFrame * frameDur;
+      return e >= origStart - 0.22 && s <= origEnd + 0.22;
+    });
+
+    if (!overlapping.length) {
+      let nearest = islands[0];
+      let bestDist = Infinity;
+      for (const isl of islands) {
+        const mid = ((isl.startFrame + isl.endFrame) * 0.5) * frameDur;
+        const d = Math.abs(mid - origMid);
+        if (d < bestDist) {
+          bestDist = d;
+          nearest = isl;
+        }
       }
+      overlapping = [nearest];
     }
 
-    if (activeCount >= 3 && firstActiveFrame >= 0 && lastActiveFrame > firstActiveFrame) {
-      let snappedStart = firstActiveFrame * frameDur;
-      let snappedEnd = (lastActiveFrame + 1) * frameDur;
+    // If AI window stretched far past real voice, filter out stray islands far outside expected speech cluster
+    const spanCovered =
+      overlapping[overlapping.length - 1].endFrame * frameDur -
+      overlapping[0].startFrame * frameDur;
+    if (
+      overlapping.length > 1 &&
+      spanCovered > Math.max(expectedLineDur * 2.1, origEnd - origStart + 0.75)
+    ) {
+      overlapping.sort((a, b) => b.energySum - a.energySum);
+      overlapping = [overlapping[0]];
+    }
 
-      // Keep snapped bounds realistic (don't pull across wide empty margins into unrelated words)
-      if (snappedStart < origStart - 0.25) {
-        // Look inside [origStart - 0.25, origFEnd] specifically
-        const tightStartF = clamp(Math.floor((origStart - 0.25) / frameDur), sfStart, sfEnd - 1);
-        let localFirst = -1;
-        for (let f = tightStartF; f < origFEnd; f++) {
-          if (env.speechMask[f]) {
-            localFirst = f;
-            break;
-          }
-        }
-        if (localFirst >= 0) snappedStart = localFirst * frameDur;
-      }
+    let snappedStart = overlapping[0].startFrame * frameDur;
+    let snappedEnd = overlapping[overlapping.length - 1].endFrame * frameDur;
 
-      if (snappedEnd > origEnd + 0.25) {
-        const tightEndF = clamp(Math.ceil((origEnd + 0.25) / frameDur), origFStart + 1, sfEnd);
-        let localLast = -1;
-        for (let f = tightEndF - 1; f >= origFStart; f--) {
-          if (env.speechMask[f]) {
-            localLast = f;
-            break;
-          }
-        }
-        if (localLast >= 0) snappedEnd = (localLast + 1) * frameDur;
-      }
+    // If next word line collides closely (< 0.15s away) and pulled overlapping past midpoint, keep margin clean
+    snappedStart = clamp(snappedStart, prevEnd, Math.max(prevEnd, nextStart - minLineDur));
+    snappedEnd = clamp(snappedEnd, snappedStart + minLineDur, nextStart);
 
-      snappedStart = clamp(snappedStart, prevEnd, Math.max(prevEnd, origEnd - minLineDur));
-      snappedEnd = clamp(snappedEnd, snappedStart + minLineDur, nextStart);
-
-      if (snappedEnd - snappedStart >= minLineDur) {
-        alignedRanges[idx] = {
-          start: Number(snappedStart.toFixed(2)),
-          end: Number(snappedEnd.toFixed(2)),
-        };
-      }
+    if (snappedEnd - snappedStart >= minLineDur) {
+      alignedRanges[idx] = {
+        start: Number(snappedStart.toFixed(2)),
+        end: Number(snappedEnd.toFixed(2)),
+      };
     }
   }
 

@@ -173,10 +173,13 @@ export function parseTimestampedTranscript(
       : Infinity;
     return matched.map((item, idx) => {
       const clampedStart = Math.min(maxEnd === Infinity ? item.start : Math.max(0, maxEnd - 0.25), Math.max(0, item.start));
+      const wordCount = Math.max(1, item.text.split(/\s+/).filter(Boolean).length);
+      const estSpan = Math.max(1.0, wordCount * 0.45 + 0.35);
       const nextStart =
         matched[idx + 1]?.start ??
-        Math.max(clampedStart + 2.0, totalDurationSec || clampedStart + 2.4);
-      const clampedEnd = Math.min(maxEnd, Math.max(clampedStart + 0.3, nextStart));
+        Math.min(maxEnd, clampedStart + estSpan);
+      const boundedEnd = Math.min(nextStart, clampedStart + Math.max(1.2, estSpan * 1.45));
+      const clampedEnd = Math.min(maxEnd, Math.max(clampedStart + 0.3, boundedEnd));
       return {
         startSec: Number(clampedStart.toFixed(2)),
         endSec: Number(clampedEnd.toFixed(2)),
@@ -872,7 +875,7 @@ export async function runTranscribeAudio(
       `Write genuine, grammatically accurate Sri Lankan spoken Sinhala in canonical NFC Unicode (e.g. "කොහේද", "ගියේ", "ඕනෑ", "ඔයාලට", "කියලා", "කරන්න"). ` +
       `NEVER output broken syllable fragments, orphan vowel signs, dotted circles (◌), vowel marks after independent vowels (like "ඕාක"), or stacked vowel marks (like "හ්ේද" or "හෙේද"). ` +
       `Every entry in words[] MUST be a complete spoken word—never split a Sinhala word across two array items. ` +
-      `${durationHint} Split into a new caption segment whenever there is a pause >= 0.40s, never spanning silence gaps inside a caption line, and align each word's start/end to exact spoken onset and offset.`;
+      `${durationHint} Split into a new caption segment whenever there is a pause >= 0.40s, never spanning silence gaps inside a caption line. Start each word's start time immediately at its acoustic vocal onset (no delay) and end cleanly when pronunciation finishes without stretching into trailing silence.`;
 
     const promptByMode =
       languageMode === 'sinhala'

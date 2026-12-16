@@ -319,7 +319,7 @@ export const TranscribeModal: React.FC<TranscribeModalProps> = ({
       }
 
       // 1. Align caption line & word timestamps to real acoustic speech energy & syllable weights
-      const totalDur = detectedDuration || extracted?.durationSec || 0;
+      const totalDur = extracted?.durationSec || detectedDuration || 0;
       if (extracted?.mono16k) {
         lines = alignCaptionLinesToAudioPcm(
           lines,

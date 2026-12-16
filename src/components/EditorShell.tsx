@@ -381,8 +381,14 @@ export const EditorShell: React.FC<EditorShellProps> = ({
       redraw();
     };
 
+    const onSeeked = () => {
+      redraw(v.currentTime);
+    };
+    v.addEventListener('seeked', onSeeked);
+
     return () => {
       v.pause();
+      v.removeEventListener('seeked', onSeeked);
       v.onloadedmetadata = null;
       v.onloadeddata = null;
     };
@@ -404,20 +410,25 @@ export const EditorShell: React.FC<EditorShellProps> = ({
   };
 
   useEffect(() => {
-    redraw(currentTime);
-    if (typeof document !== 'undefined' && document.fonts?.load) {
-      const f1 = project.style.fontFamily || 'Noto Sans Sinhala';
-      const f2 = project.style.latinFontFamily || 'Montserrat';
-      void Promise.all([
-        document.fonts.load(`700 40px "${f1}"`, 'ආයුබෝවන් Hello').catch(() => []),
-        document.fonts.load(`800 40px "${f1}"`, 'ආයුබෝවන් Hello').catch(() => []),
-        document.fonts.load(`700 40px "${f2}"`, 'Hello World 0123').catch(() => []),
-      ]).then(() => {
-        redraw(timeRef.current);
-      });
+    if (!playing) {
+      redraw(currentTime);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, currentTime, videoUrl]);
+  }, [project, currentTime, videoUrl, playing]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || !document.fonts?.load) return;
+    const f1 = project.style.fontFamily || 'Noto Sans Sinhala';
+    const f2 = project.style.latinFontFamily || 'Montserrat';
+    void Promise.all([
+      document.fonts.load(`700 40px "${f1}"`, 'ආයුබෝවන් Hello').catch(() => []),
+      document.fonts.load(`800 40px "${f1}"`, 'ආයුබෝවන් Hello').catch(() => []),
+      document.fonts.load(`700 40px "${f2}"`, 'Hello World 0123').catch(() => []),
+    ]).then(() => {
+      redraw(timeRef.current);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.style.fontFamily, project.style.latinFontFamily, videoUrl]);
 
   useEffect(() => {
     if (typeof document === 'undefined' || !document.fonts?.addEventListener) return;
@@ -460,6 +471,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         }
       }
       timeRef.current = nextTime;
+      // Draw immediately inside rAF so caption highlights never lag by a React render cycle
+      redraw(nextTime);
       setCurrentTime(nextTime);
 
       const sfxMuted =
